@@ -1,0 +1,151 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, safeStorage, shell } from "electron";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { KeyVault } from "./keyvault";
+import { SettingsStore } from "./settings";
+import { buildRegistry } from "./ai/registry";
+import { JobRunner } from "./ai/jobs";
+import { listMeshyAnimations } from "./ai/meshy";
+import type { FetchLike } from "./ai/provider";
+import { initAutoUpdate } from "./updater";
+import type { JobRequest } from "../shared/ai-types";
+
+if (process.platform === "linux") {
+  // Lets safeStorage work on Linux desktops/CI without a keyring (dev and screenshots only).
+  app.commandLine.appendSwitch("password-store", "basic");
+}
+const argv = process.argv;
+const argVal = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
+const userDataOverride = argVal("user-data");
+if (userDataOverride) app.setPath("userData", userDataOverride);
+
+let win: BrowserWindow | null = null;
+const log = (m: string) => console.log(`[rigforge] ${m}`);
+
+app.whenReady().then(() => {
+  const userData = app.getPath("userData");
+  const vault = new KeyVault(path.join(userData, "keys.json"), {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+    backend: () => (process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : process.platform === "win32" ? "Windows DPAPI" : "macOS Keychain"),
+  });
+  const settings = new SettingsStore(path.join(userData, "settings.json"));
+  const registry = buildRegistry(() => settings.data.custom);
+  const fetchImpl: FetchLike = (url, init) => fetch(url, init as RequestInit) as any;
+  const runner = new JobRunner({
+    getProvider: (id) => registry.get(id),
+    getKeys: (id) => vault.get(id),
+    getBaseUrl: (id) => settings.data.baseUrls[id] || registry.get(id)?.info.defaultBaseUrl || "",
+    fetch: fetchImpl,
+    onUpdate: (job) => win?.webContents.send("ai:update", job),
+    onResult: (job, files) => win?.webContents.send("ai:result", job, files),
+  });
+
+  ipcMain.handle("app:info", () => ({
+    version: app.getVersion(),
+    encryption: vault ? (process.platform === "win32" ? "Windows DPAPI" : process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "Keychain") : "",
+    encryptionAvailable: safeStorage.isEncryptionAvailable(),
+    userData,
+  }));
+  ipcMain.handle("file:open", async (_e, filters, title) => {
+    const r = await dialog.showOpenDialog(win!, { title, properties: ["openFile"], filters });
+    if (r.canceled || !r.filePaths[0]) return null;
+    const p = r.filePaths[0];
+    return { name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) };
+  });
+  ipcMain.handle("file:save", async (_e, name: string, data: Uint8Array, filters) => {
+    const r = await dialog.showSaveDialog(win!, { defaultPath: name, filters });
+    if (r.canceled || !r.filePath) return null;
+    fs.writeFileSync(r.filePath, Buffer.from(data));
+    return r.filePath;
+  });
+  ipcMain.handle("file:write", async (_e, p: string, data: Uint8Array) => {
+    fs.mkdirSync(path.dirname(p), { recursive: true });
+    fs.writeFileSync(p, Buffer.from(data));
+  });
+  ipcMain.handle("ai:providers", () => [...registry.values()].map((p) => p.info));
+  const fieldIds = (id: string) => registry.get(id)?.info.keyFields.map((f) => f.id) || [];
+  ipcMain.handle("keys:status", (_e, id: string) => vault.status(id, fieldIds(id)));
+  ipcMain.handle("keys:set", (_e, id: string, field: string, value: string) => {
+    vault.set(id, field, value);
+    return vault.status(id, fieldIds(id));
+  });
+  ipcMain.handle("keys:remove", (_e, id: string, field: string) => {
+    vault.remove(id, field);
+    return vault.status(id, fieldIds(id));
+  });
+  ipcMain.handle("keys:test", async (_e, id: string) => {
+    const p = registry.get(id);
+    if (!p?.testKey) return { ok: false, message: "This provider has no key test." };
+    try {
+      const message = await p.testKey({ keys: vault.get(id), baseUrl: settings.data.baseUrls[id] || p.info.defaultBaseUrl, fetch: fetchImpl });
+      return { ok: true, message };
+    } catch (e: any) {
+      return { ok: false, message: e?.message || String(e) };
+    }
+  });
+  ipcMain.handle("settings:get", () => settings.data);
+  ipcMain.handle("settings:set", (_e, patch) => {
+    settings.update(patch);
+    return settings.data;
+  });
+  ipcMain.handle("ai:start", (_e, id: string, req: JobRequest, label: string) => runner.start(id, req, label));
+  ipcMain.handle("ai:cancel", (_e, id: string) => runner.cancel(id));
+  ipcMain.handle("ai:list", () => runner.list());
+  ipcMain.handle("ai:meshyAnimations", (_e, search: string) =>
+    listMeshyAnimations({ keys: vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl }, search),
+  );
+  ipcMain.on("app:title", (_e, t: string) => win?.setTitle(t));
+
+  Menu.setApplicationMenu(null);
+  win = new BrowserWindow({
+    width: Number(argVal("width") || 1600),
+    height: Number(argVal("height") || 950),
+    minWidth: 1100,
+    minHeight: 700,
+    backgroundColor: "#1d1d1f",
+    title: "RigForge",
+    show: false,
+    webPreferences: { preload: path.join(__dirname, "preload.cjs"), contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.once("ready-to-show", () => win?.show());
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:/.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("console-message", (event: any) => {
+    const level = event.level ?? 0;
+    if (level === "error" || level === 3) log(`renderer error: ${event.message}`);
+  });
+  if (process.env.VITE_DEV_SERVER_URL) win.loadURL(process.env.VITE_DEV_SERVER_URL);
+  else win.loadFile(path.join(__dirname, "..", "dist", "index.html"));
+
+  // Automation for screenshots / smoke tests: --automation=<script.json>
+  const automation = argVal("automation");
+  if (automation) {
+    win.webContents.once("did-finish-load", async () => {
+      const steps: { js?: string; shot?: string; wait?: number }[] = JSON.parse(fs.readFileSync(automation, "utf8"));
+      for (const s of steps) {
+        try {
+          if (s.wait) await new Promise((r) => setTimeout(r, s.wait));
+          if (s.js) await win!.webContents.executeJavaScript(s.js, true);
+          if (s.shot) {
+            const img = await win!.webContents.capturePage();
+            fs.mkdirSync(path.dirname(s.shot), { recursive: true });
+            fs.writeFileSync(s.shot, img.toPNG());
+            log(`screenshot ${s.shot}`);
+          }
+        } catch (e: any) {
+          log(`automation step failed: ${e?.message}`);
+          process.exitCode = 2;
+        }
+      }
+      app.quit();
+    });
+  }
+
+  initAutoUpdate(log);
+});
+
+app.on("window-all-closed", () => app.quit());
