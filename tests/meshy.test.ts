@@ -178,7 +178,7 @@ describe("Custom endpoint provider (mocked HTTP)", () => {
 });
 
 describe("Key vault", () => {
-  it("stores keys encrypted and never in plain text", () => {
+  it("stores keys encrypted and never in plain text", async () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "rf-"));
     const file = path.join(dir, "keys.json");
     const crypto = {
@@ -188,13 +188,13 @@ describe("Key vault", () => {
       backend: () => "test",
     };
     const v = new KeyVault(file, crypto);
-    v.set("meshy", "apiKey", "msy_secret_ABCD");
+    await v.set("meshy", "apiKey", "msy_secret_ABCD");
     expect(fs.readFileSync(file, "utf8")).not.toContain("msy_secret_ABCD");
-    expect(new KeyVault(file, crypto).get("meshy").apiKey).toBe("msy_secret_ABCD");
-    expect(v.status("meshy", ["apiKey"])[0]).toEqual({ providerId: "meshy", fieldId: "apiKey", saved: true, last4: "ABCD" });
+    expect((await new KeyVault(file, crypto).get("meshy")).apiKey).toBe("msy_secret_ABCD");
+    expect((await v.status("meshy", ["apiKey"]))[0]).toEqual({ providerId: "meshy", fieldId: "apiKey", saved: true, last4: "ABCD" });
     v.remove("meshy", "apiKey");
-    expect(v.get("meshy").apiKey).toBeUndefined();
+    expect((await v.get("meshy")).apiKey).toBeUndefined();
     const noCrypto = new KeyVault(file, { ...crypto, isAvailable: () => false });
-    expect(() => noCrypto.set("meshy", "apiKey", "x")).toThrow(/not available/);
+    await expect(noCrypto.set("meshy", "apiKey", "x")).rejects.toThrow(/not available/);
   });
 });

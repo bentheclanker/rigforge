@@ -1,5 +1,5 @@
 import type { JobRequest, ProviderInfo } from "../../shared/ai-types";
-import { AIProvider, JobHandle, PollResult, ProviderContext, ProviderError, download, glbToDataUri, requestJson } from "./provider";
+import { AIProvider, JobHandle, JobResult, PollResult, ProviderContext, ProviderError, download, glbToDataUri, requestJson } from "./provider";
 
 // Meshy API — https://docs.meshy.ai
 // text-to-3d:  POST/GET /openapi/v2/text-to-3d   (preview, then optional refine for textures)
@@ -123,7 +123,7 @@ export const meshyProvider: AIProvider = {
     return { state, progress, message: `${stageLabel[handle.stage]}: ${t.status}${queued}` };
   },
 
-  async fetchResult(handle, _req, ctx) {
+  async fetchResult(handle, _req, ctx): Promise<JobResult> {
     const t = await requestJson(ctx, "GET", `${PATHS[handle.stage]}/${handle.providerTaskId}`);
     if (handle.stage === "rig") {
       const res = t.result || {};

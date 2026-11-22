@@ -3,7 +3,7 @@ import { AIProvider, FetchLike, JobHandle, ProviderContext, ProviderError } from
 
 export interface RunnerDeps {
   getProvider(id: string): AIProvider | undefined;
-  getKeys(providerId: string): Record<string, string>;
+  getKeys(providerId: string): Record<string, string> | Promise<Record<string, string>>;
   getBaseUrl(providerId: string): string;
   fetch: FetchLike;
   onUpdate(job: JobSnapshot): void;
@@ -41,7 +41,7 @@ export class JobRunner {
     const p = this.deps.getProvider(j.providerId);
     if (p?.cancel && j.handle) {
       try {
-        await p.cancel(j.handle, this.ctx(j.providerId));
+        await p.cancel(j.handle, await this.ctx(j.providerId));
       } catch {
         /* best effort */
       }
@@ -49,8 +49,8 @@ export class JobRunner {
     this.update(id, { state: "canceled", message: "Canceled" });
   }
 
-  private ctx(providerId: string, signal?: AbortSignal): ProviderContext {
-    return { keys: this.deps.getKeys(providerId), baseUrl: this.deps.getBaseUrl(providerId), fetch: this.deps.fetch, signal };
+  private async ctx(providerId: string, signal?: AbortSignal): Promise<ProviderContext> {
+    return { keys: await this.deps.getKeys(providerId), baseUrl: this.deps.getBaseUrl(providerId), fetch: this.deps.fetch, signal };
   }
 
   private update(id: string, patch: Partial<JobSnapshot>) {
@@ -68,7 +68,7 @@ export class JobRunner {
     const deadline = Date.now() + (this.deps.timeoutMs ?? 30 * 60 * 1000);
     try {
       if (!provider) throw new ProviderError(`Unknown provider ${j.providerId}`);
-      const ctx = this.ctx(j.providerId, j.abort.signal);
+      const ctx = await this.ctx(j.providerId, j.abort.signal);
       let handle = await provider.submit(req, ctx);
       j.handle = handle;
       this.update(id, { state: "running", providerTaskId: handle.providerTaskId, message: "Submitted, waiting…" });

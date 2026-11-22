@@ -1,0 +1,27 @@
+# Windows installer config. Auto-update is OFF while the repo is private:
+# `publish: null` means no update feed and no latest.yml. See README → "Going public".
+appId: com.bentheclanker.rigforge
+productName: RigForge
+copyright: Copyright © 2026 bentheclanker
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - dist-electron/**
+  - package.json
+asar: true
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: RigForge
+  artifactName: RigForge-Setup-${version}-x64.${ext}
+publish: null

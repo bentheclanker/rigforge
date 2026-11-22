@@ -10,11 +10,11 @@ import type { FetchLike } from "./ai/provider";
 import { initAutoUpdate } from "./updater";
 import type { JobRequest } from "../shared/ai-types";
 
-if (process.platform === "linux") {
-  // Lets safeStorage work on Linux desktops/CI without a keyring (dev and screenshots only).
+const argv = process.argv;
+if (process.platform === "linux" && (process.env.RIGFORGE_BASIC_STORE === "1" || argv.some((a) => a.startsWith("--automation=")))) {
+  // Lets safeStorage work on headless Linux (CI and screenshots) without a keyring. Never used on Windows.
   app.commandLine.appendSwitch("password-store", "basic");
 }
-const argv = process.argv;
 const argVal = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
 const userDataOverride = argVal("user-data");
 if (userDataOverride) app.setPath("userData", userDataOverride);
@@ -25,9 +25,9 @@ const log = (m: string) => console.log(`[rigforge] ${m}`);
 app.whenReady().then(() => {
   const userData = app.getPath("userData");
   const vault = new KeyVault(path.join(userData, "keys.json"), {
-    isAvailable: () => safeStorage.isEncryptionAvailable(),
-    encrypt: (s) => safeStorage.encryptString(s),
-    decrypt: (b) => safeStorage.decryptString(b),
+    isAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
+    encrypt: (s) => safeStorage.encryptStringAsync(s),
+    decrypt: async (b) => (await safeStorage.decryptStringAsync(b)).result,
     backend: () => (process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : process.platform === "win32" ? "Windows DPAPI" : "macOS Keychain"),
   });
   const settings = new SettingsStore(path.join(userData, "settings.json"));
@@ -42,12 +42,15 @@ app.whenReady().then(() => {
     onResult: (job, files) => win?.webContents.send("ai:result", job, files),
   });
 
-  ipcMain.handle("app:info", () => ({
-    version: app.getVersion(),
-    encryption: vault ? (process.platform === "win32" ? "Windows DPAPI" : process.platform === "linux" ? safeStorage.getSelectedStorageBackend() : "Keychain") : "",
-    encryptionAvailable: safeStorage.isEncryptionAvailable(),
-    userData,
-  }));
+  ipcMain.handle("app:info", async () => {
+    const available = await safeStorage.isAsyncEncryptionAvailable();
+    return {
+      version: app.getVersion(),
+      encryption: process.platform === "win32" ? "Windows DPAPI" : process.platform === "linux" ? `safeStorage (${safeStorage.getSelectedStorageBackend()})` : "macOS Keychain",
+      encryptionAvailable: available,
+      userData,
+    };
+  });
   ipcMain.handle("file:open", async (_e, filters, title) => {
     const r = await dialog.showOpenDialog(win!, { title, properties: ["openFile"], filters });
     if (r.canceled || !r.filePaths[0]) return null;
@@ -67,11 +70,11 @@ app.whenReady().then(() => {
   ipcMain.handle("ai:providers", () => [...registry.values()].map((p) => p.info));
   const fieldIds = (id: string) => registry.get(id)?.info.keyFields.map((f) => f.id) || [];
   ipcMain.handle("keys:status", (_e, id: string) => vault.status(id, fieldIds(id)));
-  ipcMain.handle("keys:set", (_e, id: string, field: string, value: string) => {
-    vault.set(id, field, value);
+  ipcMain.handle("keys:set", async (_e, id: string, field: string, value: string) => {
+    await vault.set(id, field, value);
     return vault.status(id, fieldIds(id));
   });
-  ipcMain.handle("keys:remove", (_e, id: string, field: string) => {
+  ipcMain.handle("keys:remove", async (_e, id: string, field: string) => {
     vault.remove(id, field);
     return vault.status(id, fieldIds(id));
   });
@@ -79,7 +82,7 @@ app.whenReady().then(() => {
     const p = registry.get(id);
     if (!p?.testKey) return { ok: false, message: "This provider has no key test." };
     try {
-      const message = await p.testKey({ keys: vault.get(id), baseUrl: settings.data.baseUrls[id] || p.info.defaultBaseUrl, fetch: fetchImpl });
+      const message = await p.testKey({ keys: await vault.get(id), baseUrl: settings.data.baseUrls[id] || p.info.defaultBaseUrl, fetch: fetchImpl });
       return { ok: true, message };
     } catch (e: any) {
       return { ok: false, message: e?.message || String(e) };
@@ -93,8 +96,8 @@ app.whenReady().then(() => {
   ipcMain.handle("ai:start", (_e, id: string, req: JobRequest, label: string) => runner.start(id, req, label));
   ipcMain.handle("ai:cancel", (_e, id: string) => runner.cancel(id));
   ipcMain.handle("ai:list", () => runner.list());
-  ipcMain.handle("ai:meshyAnimations", (_e, search: string) =>
-    listMeshyAnimations({ keys: vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl }, search),
+  ipcMain.handle("ai:meshyAnimations", async (_e, search: string) =>
+    listMeshyAnimations({ keys: await vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl }, search),
   );
   ipcMain.on("app:title", (_e, t: string) => win?.setTitle(t));
 
@@ -125,11 +128,23 @@ app.whenReady().then(() => {
   const automation = argVal("automation");
   if (automation) {
     win.webContents.once("did-finish-load", async () => {
-      const steps: { js?: string; shot?: string; wait?: number }[] = JSON.parse(fs.readFileSync(automation, "utf8"));
+      const steps: { js?: string; shot?: string; wait?: number; input?: any[] }[] = JSON.parse(fs.readFileSync(automation, "utf8"));
       for (const s of steps) {
         try {
           if (s.wait) await new Promise((r) => setTimeout(r, s.wait));
-          if (s.js) await win!.webContents.executeJavaScript(s.js, true);
+          if (s.js) {
+            const r = await win!.webContents.executeJavaScript(s.js, true);
+            if (r !== undefined) log(`step result: ${JSON.stringify(r)}`);
+          }
+          if (s.input) {
+            // Real OS-level input events (keyboard + mouse), used by the smoke test.
+            win!.focus();
+            win!.webContents.focus();
+            for (const ev of s.input) {
+              win!.webContents.sendInputEvent(ev);
+              await new Promise((r) => setTimeout(r, 40));
+            }
+          }
           if (s.shot) {
             const img = await win!.webContents.capturePage();
             fs.mkdirSync(path.dirname(s.shot), { recursive: true });

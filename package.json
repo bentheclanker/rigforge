@@ -9,7 +9,7 @@
   "main": "dist-electron/main.cjs",
   "type": "module",
   "scripts": {
-    "dev": "npm run build:electron && concurrently -k \"vite\" \"wait-on tcp:5173 && cross-env VITE_DEV_SERVER_URL=http://localhost:5173 electron .\"",
+    "dev": "npm run build && electron .",
     "build:renderer": "vite build",
     "build:electron": "node scripts/build-electron.mjs",
     "build": "npm run typecheck && npm run build:renderer && npm run build:electron",
@@ -17,7 +17,8 @@
     "start": "electron .",
     "test": "vitest run",
     "screenshots": "node scripts/screenshots.mjs",
-    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never"
+    "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/copy-installer.mjs",
+    "smoke": "node scripts/smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
@@ -25,13 +26,13 @@
     "electron": "^45.4.1",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
+    "meshoptimizer": "^1.3.0",
+    "three": "^0.187.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
   },
   "dependencies": {
-    "electron-updater": "^6.8.11",
-    "meshoptimizer": "^1.3.0",
-    "three": "^0.187.0"
+    "electron-updater": "^6.8.11"
   }
 }

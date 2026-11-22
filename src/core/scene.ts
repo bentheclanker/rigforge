@@ -110,8 +110,8 @@ export class MeshObject {
   armature: ArmatureObject | null = null;
   bindMatrix: THREE.Matrix4 | null = null;
   inverses: Map<string, THREE.Matrix4> | null = null;
-  cornerToVert = new Uint32Array(0);
-  triToFace = new Uint32Array(0);
+  cornerToVert: Uint32Array = new Uint32Array(0);
+  triToFace: Uint32Array = new Uint32Array(0);
   overrideMaterial: THREE.Material | null = null;
   constructor(public id: string, public name: string, public poly: PolyMesh) {
     this.object.name = name;

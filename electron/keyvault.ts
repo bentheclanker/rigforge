@@ -3,9 +3,9 @@ import * as path from "node:path";
 import type { KeyStatus } from "../shared/ai-types";
 
 export interface Crypto {
-  isAvailable(): boolean;
-  encrypt(plain: string): Buffer;
-  decrypt(cipher: Buffer): string;
+  isAvailable(): boolean | Promise<boolean>;
+  encrypt(plain: string): Buffer | Promise<Buffer>;
+  decrypt(cipher: Buffer): string | Promise<string>;
   backend(): string;
 }
 
@@ -30,12 +30,12 @@ export class KeyVault {
     fs.writeFileSync(this.file, JSON.stringify(this.store, null, 2), { mode: 0o600 });
   }
 
-  set(providerId: string, fieldId: string, value: string) {
+  async set(providerId: string, fieldId: string, value: string) {
     const v = value.trim();
     if (!v) return this.remove(providerId, fieldId);
-    if (!this.crypto.isAvailable()) throw new Error("Secure storage is not available on this system, so the key was not saved.");
+    if (!(await this.crypto.isAvailable())) throw new Error("Secure storage is not available on this system, so the key was not saved.");
     this.store[providerId] = this.store[providerId] || {};
-    this.store[providerId][fieldId] = this.crypto.encrypt(v).toString("base64");
+    this.store[providerId][fieldId] = (await this.crypto.encrypt(v)).toString("base64");
     this.persist();
   }
 
@@ -47,12 +47,12 @@ export class KeyVault {
     }
   }
 
-  get(providerId: string): Record<string, string> {
+  async get(providerId: string): Promise<Record<string, string>> {
     const out: Record<string, string> = {};
     const entry = this.store[providerId] || {};
     for (const [k, v] of Object.entries(entry)) {
       try {
-        out[k] = this.crypto.decrypt(Buffer.from(v, "base64"));
+        out[k] = await this.crypto.decrypt(Buffer.from(v, "base64"));
       } catch {
         /* unreadable (e.g. copied from another Windows user) */
       }
@@ -60,8 +60,8 @@ export class KeyVault {
     return out;
   }
 
-  status(providerId: string, fieldIds: string[]): KeyStatus[] {
-    const keys = this.get(providerId);
+  async status(providerId: string, fieldIds: string[]): Promise<KeyStatus[]> {
+    const keys = await this.get(providerId);
     return fieldIds.map((f) => ({ providerId, fieldId: f, saved: !!keys[f], last4: keys[f] ? keys[f].slice(-4) : undefined }));
   }
 
