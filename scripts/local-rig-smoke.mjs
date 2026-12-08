@@ -73,8 +73,9 @@ const ownerSteps = [
   check("cancel stops the job without adding an armature", `await until(() => !lr.running, 30000) && !lr.error && ed.objects.filter(o => o.kind === "armature").length === window.__armCount && /canceled/i.test(document.querySelector(".statusbar")?.textContent || "")`),
   // Uninstall.
   js(`return window.__h.clickAt(window.__h.button(window.__h.section(), "Uninstall"));`),
+  js(`if (!(await until(() => window.__h.dialog(), 3000))) window.__h.button(window.__h.section(), "Uninstall").click(); return await until(() => window.__h.dialog(), 5000);`),
   { wait: 300, shot: shot("09-uninstall-confirm.png") },
-  js(`return window.__h.clickAt([...window.__h.dialog().querySelectorAll("button")].filter(b => b.textContent.trim() === "Uninstall").pop());`),
+  js(`await until(() => window.__h.dialog()); return window.__h.clickAt([...window.__h.dialog().querySelectorAll("button")].filter(b => b.textContent.trim() === "Uninstall").pop());`),
   check("uninstall removes the local AI folder; Install is offered again", `await until(() => lr.install && !lr.install.installed) && await until(() => !!window.__h.button(window.__h.section(), "Install local AI rigger"))`),
   { wait: 200, shot: shot("10-uninstalled.png") },
 ];
