@@ -129,6 +129,7 @@ export function alignToProxy(modelVerts: ArrayLike<number>, proxy: ArrayLike<num
   const diag = Math.hypot(...pb.size) || 1;
   const grid = new PointGrid(proxy, 24);
   const mIdx = sampleIdx(modelVerts.length / 3, 500);
+  const mb = bbox(modelVerts);
   let best: Alignment | null = null;
   for (const rot of axisRotations()) {
     const rp = new Float32Array(mIdx.length * 3);
@@ -138,7 +139,7 @@ export function alignToProxy(modelVerts: ArrayLike<number>, proxy: ArrayLike<num
       rp[i * 3 + 1] = rot[3] * x + rot[4] * y + rot[5] * z;
       rp[i * 3 + 2] = rot[6] * x + rot[7] * y + rot[8] * z;
     });
-    const rb = bbox(rp);
+    const rb = { size: [0, 1, 2].map((r) => Math.abs(rot[r * 3]) * mb.size[0] + Math.abs(rot[r * 3 + 1]) * mb.size[1] + Math.abs(rot[r * 3 + 2]) * mb.size[2]) as Vec3, centre: [0, 1, 2].map((r) => rot[r * 3] * mb.centre[0] + rot[r * 3 + 1] * mb.centre[1] + rot[r * 3 + 2] * mb.centre[2]) as Vec3 };
     const ratios = [0, 1, 2].filter((k) => rb.size[k] > 1e-9 && pb.size[k] > 1e-9).map((k) => pb.size[k] / rb.size[k]);
     if (!ratios.length) continue;
     const scale = ratios.reduce((a, b) => a + b, 0) / ratios.length;
@@ -185,13 +186,12 @@ export function resultToBoneDefs(res: LocalRigResult, align: Alignment): BoneDef
   // Topological order (parents before children); break cycles by making the joint a root.
   const order: number[] = [];
   const state = new Uint8Array(n);
-  const visit = (i: number, depth = 0) => {
+  const visit = (i: number) => {
     if (state[i] === 2) return;
-    if (state[i] === 1 || depth > n) { res.joints[i].parent = null; return; }
     state[i] = 1;
     const p = res.joints[i].parent;
-    if (p !== null && p !== undefined && p >= 0 && p < n && p !== i) visit(p, depth + 1);
-    else res.joints[i].parent = null;
+    if (p === null || p === undefined || p < 0 || p >= n || p === i || state[p] === 1) res.joints[i].parent = null;
+    else visit(p);
     state[i] = 2;
     order.push(i);
   };
@@ -287,8 +287,15 @@ export function mapToMixamo(defs: BoneDef[]): MixamoMapping {
   for (const n of by.values()) {
     const hy = n.def.head.y;
     if (hy < minY + 0.3 * H || hy > minY + 0.75 * H) continue;
-    const down = n.kids.filter((k) => lowest(k) < minY + 0.15 * H && highest(k) <= hy + 0.1 * H);
+    let down = n.kids.filter((k) => lowest(k) < minY + 0.15 * H && highest(k) <= hy + 0.1 * H);
     const upward = n.kids.filter((k) => highest(k) > minY + 0.8 * H);
+    if (down.length === 1) {
+      // Pelvis segment between the hips joint and the leg split (common in free-form skeletons).
+      let m = down[0];
+      while (m.kids.length === 1 && m.def.head.y > hy - 0.15 * H) m = m.kids[0];
+      const split = m.kids.filter((k) => lowest(k) < minY + 0.15 * H);
+      if (split.length >= 2 && m.def.head.y > hy - 0.15 * H) down = split;
+    }
     if (down.length >= 2 && upward.length >= 1) {
       if (!hips || Math.abs(hy - (minY + 0.5 * H)) < Math.abs(hips.def.head.y - (minY + 0.5 * H))) {
         hips = n;
@@ -318,62 +325,74 @@ export function mapToMixamo(defs: BoneDef[]): MixamoMapping {
     map.set(chain[fi].def.name, P(`${side}Foot`));
     if (fi + 1 < chain.length) map.set(chain[fi + 1].def.name, P(`${side}ToeBase`));
   }
-  // Spine up to the chest (the joint where two side branches leave).
-  const spine: Node[] = [];
-  let cur: Node | null = up, chest: Node | null = null, arms: Node[] = [];
-  while (cur) {
-    spine.push(cur);
-    const c: Node = cur;
-    const side = c.kids.filter((k) => { const p = leafPath(k); const tip = p[p.length - 1].def.tail; return Math.abs(tip.x - c.def.head.x) > 0.15 * H && Math.abs(tip.x - c.def.head.x) > Math.abs(tip.y - c.def.head.y) * 0.8; });
-    const left = side.filter((k) => sideOf(k) === "Left"), right = side.filter((k) => sideOf(k) === "Right");
-    if (left.length && right.length) {
-      chest = c;
-      const far = (a: Node[]) => a.sort((x, y) => Math.abs(leafPath(y).slice(-1)[0].def.tail.x - cx) - Math.abs(leafPath(x).slice(-1)[0].def.tail.x - cx))[0];
-      arms = [far(left), far(right)];
-      break;
-    }
-    const next = c.kids.filter((k) => highest(k) > c.def.head.y).sort((a, b) => highest(b) - highest(a))[0];
-    cur = next || null;
-  }
-  if (!chest || arms.length < 2) return fail("No chest with two arms.");
-  const sp = spine;
-  const spineNames = sp.length === 1 ? ["Spine2"] : sp.length === 2 ? ["Spine", "Spine2"] : ["Spine", "Spine1", "Spine2"];
-  if (sp.length <= 3) sp.forEach((n, i) => map.set(n.def.name, P(spineNames[i])));
+  // Upper body: the head is the highest leaf above the hips; hands are the most lateral leaves on each side.
+  const leaves = (n: Node): Node[] => (n.kids.length ? n.kids.flatMap(leaves) : [n]);
+  const pathTo = (from: Node, to: Node): Node[] => { const p: Node[] = []; for (let x: Node | null = to; x && x !== from.parent; x = x.parent) { p.unshift(x); if (x === from) break; } return p; };
+  const upLeaves = leaves(up);
+  const headTip = upLeaves.reduce((a, b) => (Math.max(b.def.head.y, b.def.tail.y) > Math.max(a.def.head.y, a.def.tail.y) ? b : a));
+  const spinePath = pathTo(up, headTip); // up … headTip
+  const onSpine = new Set(spinePath);
+  const lat = (n: Node) => n.def.tail.x - cx;
+  const armTip = (sgn: number) => upLeaves.filter((l) => !onSpine.has(l) && sgn * lat(l) > 0.15 * H).sort((x, y) => sgn * lat(y) - sgn * lat(x))[0];
+  const tips = { Left: armTip(1), Right: armTip(-1) };
+  if (!tips.Left || !tips.Right) return fail("No chest with two arms.");
+  const junction = (tip: Node) => { let x: Node | null = tip; while (x && !onSpine.has(x)) x = x.parent; return x; };
+  const jL = junction(tips.Left), jR = junction(tips.Right);
+  if (!jL || !jR) return fail("Arms are not attached to the spine.");
+  const chestIdx = Math.max(spinePath.indexOf(jL), spinePath.indexOf(jR));
+  const chest = spinePath[chestIdx];
+  const sp = spinePath.slice(0, chestIdx + 1);
+  if (sp.length === 1) map.set(sp[0].def.name, P("Spine2"));
+  else if (sp.length === 2) { map.set(sp[0].def.name, P("Spine")); map.set(sp[1].def.name, P("Spine2")); }
   else { map.set(sp[0].def.name, P("Spine")); map.set(sp[Math.floor(sp.length / 2)].def.name, P("Spine1")); map.set(sp[sp.length - 1].def.name, P("Spine2")); }
-  // Neck / head: the upward child of the chest.
-  const neck = chest.kids.filter((k) => !arms.includes(k)).sort((a, b) => highest(b) - highest(a))[0];
-  if (!neck || highest(neck) < chest.def.head.y + 0.05 * H) return fail("No head above the chest.");
-  const hc = leafPath(neck);
+  const hc = spinePath.slice(chestIdx + 1);
+  const topY = Math.max(headTip.def.head.y, headTip.def.tail.y);
+  if (!hc.length || topY < chest.def.head.y + 0.05 * H) return fail("No head above the chest.");
   if (hc.length === 1) map.set(hc[0].def.name, P("Head"));
-  else { map.set(hc[0].def.name, P("Neck")); map.set(hc[1].def.name, P("Head")); if (hc.length > 2) map.set(hc[hc.length - 1].def.name, P("HeadTop_End")); }
+  else {
+    map.set(hc[0].def.name, P("Neck"));
+    const thr = chest.def.head.y + 0.5 * (topY - chest.def.head.y);
+    const found = hc.findIndex((x, i) => i > 0 && x.def.head.y >= thr);
+    const headIdx = hc.length <= 3 ? 1 : found > 0 ? found : hc.length - 1;
+    map.set(hc[headIdx].def.name, P("Head"));
+    if (headIdx < hc.length - 1) map.set(hc[hc.length - 1].def.name, P("HeadTop_End"));
+  }
   // Arms and fingers.
   const fingers = { left: false, right: false };
-  for (const arm of arms) {
-    const side = sideOf(arm) as "Left" | "Right";
-    // Hand = first joint (from the shoulder) with ≥ 2 children, else the chain's last-but-one/last joint.
-    const chain: Node[] = [];
-    let n: Node | null = arm, hand: Node | null = null;
-    while (n) {
-      chain.push(n);
-      if (n.kids.length >= 2 && chain.length >= 3) { hand = n; break; }
-      n = n.kids.length ? n.kids.sort((a, b) => leafPath(b).length - leafPath(a).length)[0] : null;
-    }
-    if (!hand) hand = chain.length >= 4 ? chain[chain.length - 2] : chain[chain.length - 1];
-    const hi = chain.indexOf(hand);
-    if (hi < 2) return fail(`${side} arm is too short.`);
-    const hasShoulder = hi >= 3;
+  for (const side of ["Left", "Right"] as const) {
+    const tip = tips[side];
+    const j = side === "Left" ? jL : jR;
+    const full = pathTo(j, tip).slice(1); // after the junction
+    // A hand with fingers: first joint (≥ 3rd in the chain) with ≥ 4 branches of ≥ 2 joints.
+    let fi = full.findIndex((x, i) => i >= 2 && x.kids.filter((k) => leafPath(k).length >= 2).length >= 4);
+    const chain = fi >= 0 ? full.slice(0, fi + 1) : full;
+    if (chain.length < 3) return fail(`${side} arm is too short.`);
+    const blen = (n: Node) => n.def.head.distanceTo(n.def.tail);
+    const hasShoulder = chain.length >= 4 && (Math.abs(chain[0].def.head.x - cx) < 0.075 * H || blen(chain[0]) < 0.6 * blen(chain[1]));
     if (hasShoulder) map.set(chain[0].def.name, P(`${side}Shoulder`));
-    const armIdx = hasShoulder ? 1 : 0;
-    map.set(chain[armIdx].def.name, P(`${side}Arm`));
-    const a = chain[armIdx].def.head, w = hand.def.head;
-    let ei = armIdx + 1, ed = Infinity;
-    for (let i = armIdx + 1; i < hi; i++) { const d = Math.abs(chain[i].def.head.distanceTo(a) - chain[i].def.head.distanceTo(w)); if (d < ed) { ed = d; ei = i; } }
+    const ai = hasShoulder ? 1 : 0;
+    const armJ = chain[ai];
+    map.set(armJ.def.name, P(`${side}Arm`));
+    const cum: number[] = [0];
+    for (let i = ai + 1; i < chain.length; i++) cum.push(cum[cum.length - 1] + chain[i].def.head.distanceTo(chain[i - 1].def.head));
+    let hand: Node;
+    if (fi >= 0) hand = chain[chain.length - 1];
+    else {
+      const total = cum[cum.length - 1] + blen(chain[chain.length - 1]);
+      let best = chain.length - 1, bd = Infinity;
+      for (let i = ai + 2; i < chain.length; i++) { const d = Math.abs(cum[i - ai] / total - 0.8); if (d < bd) { bd = d; best = i; } }
+      hand = chain[best];
+    }
+    const hiI = chain.indexOf(hand);
+    const handDist = cum[hiI - ai];
+    let ei = ai + 1, ed = Infinity;
+    for (let i = ai + 1; i < hiI; i++) { const d = Math.abs(cum[i - ai] / handDist - 0.5); if (d < ed) { ed = d; ei = i; } }
+    if (ei >= hiI) return fail(`${side} arm has no elbow.`);
     map.set(chain[ei].def.name, P(`${side}ForeArm`));
     map.set(hand.def.name, P(`${side}Hand`));
-    // Fingers: ≥ 4 branches under the hand. Thumb = branch whose base is closest to the wrist.
-    const branches = hand.kids.filter((k) => leafPath(k).length >= 2);
-    if (branches.length >= 4) {
-      const armDir = w.clone().sub(a).normalize();
+    if (fi >= 0) {
+      const branches = hand.kids.filter((k) => leafPath(k).length >= 2);
+      const w = hand.def.head, armDir = w.clone().sub(armJ.def.head).normalize();
       const sorted = [...branches].sort((x, y) => x.def.head.clone().sub(w).dot(armDir) - y.def.head.clone().sub(w).dot(armDir));
       const thumb = sorted[0];
       const rest = branches.filter((b) => b !== thumb);
@@ -381,7 +400,7 @@ export function mapToMixamo(defs: BoneDef[]): MixamoMapping {
       across.sub(armDir.clone().multiplyScalar(across.dot(armDir))).normalize();
       rest.sort((x, y) => x.def.head.clone().sub(thumb.def.head).dot(across) - y.def.head.clone().sub(thumb.def.head).dot(across));
       const fnames = ["Index", "Middle", "Ring", "Pinky"];
-      const name = (b: Node, f: string) => leafPath(b).slice(0, 4).forEach((j, i) => map.set(j.def.name, P(`${side}Hand${f}${i + 1}`)));
+      const name = (b: Node, f: string) => leafPath(b).slice(0, 4).forEach((x, i) => map.set(x.def.name, P(`${side}Hand${f}${i + 1}`)));
       name(thumb, "Thumb");
       rest.slice(0, 4).forEach((b, i) => name(b, fnames[i]));
       fingers[side === "Left" ? "left" : "right"] = true;

@@ -55,65 +55,176 @@ def _principal_axis(pts, c):
     return v
 
 
+class _UF:
+    def __init__(self, n):
+        self.p = list(range(n))
+
+    def find(self, a):
+        p = self.p
+        while p[a] != a:
+            p[a] = p[p[a]]
+            a = p[a]
+        return a
+
+    def union(self, a, b):
+        a, b = self.find(a), self.find(b)
+        if a != b:
+            self.p[b] = a
+            return True
+        return False
+
+
+def _graph(pts, faces, diag, cancel):
+    """Mesh edge graph; disconnected parts (separate shells) are bridged by their shortest gaps."""
+    n = len(pts)
+    adj = [dict() for _ in range(n)]
+
+    def link(a, b):
+        if a != b:
+            w = _len(_sub(pts[a], pts[b]))
+            adj[a][b] = w
+            adj[b][a] = w
+    for i in range(0, len(faces) - 2, 3):
+        a, b, c = faces[i], faces[i + 1], faces[i + 2]
+        link(a, b); link(b, c); link(c, a)
+    uf = _UF(n)
+    for a in range(n):
+        for b in adj[a]:
+            uf.union(a, b)
+    cell = 0.04 * diag
+    for _ in range(6):
+        roots = {uf.find(i) for i in range(n)}
+        if len(roots) <= 1:
+            break
+        if cancel():
+            raise RuntimeError("canceled")
+        grid = {}
+        for i, p in enumerate(pts):
+            grid.setdefault((int(p[0] // cell), int(p[1] // cell), int(p[2] // cell)), []).append(i)
+        cand = []
+        for i, p in enumerate(pts):
+            ci = (int(p[0] // cell), int(p[1] // cell), int(p[2] // cell))
+            ri, best = uf.find(i), None
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    for dz in (-1, 0, 1):
+                        for j in grid.get((ci[0] + dx, ci[1] + dy, ci[2] + dz), ())[:96]:
+                            if uf.find(j) != ri:
+                                d = _len(_sub(p, pts[j]))
+                                if best is None or d < best[0]:
+                                    best = (d, j)
+            if best:
+                cand.append((best[0], i, best[1]))
+        cand.sort()
+        for d, a, b in cand:
+            if uf.union(a, b):
+                link(a, b)
+        cell *= 2.5
+    return adj
+
+
+def _reeb_skeleton(pts, faces, cancel, bands=14):
+    """Geodesic level-set (Reeb graph) skeleton: works for any shape (bipeds, quadrupeds, props)."""
+    import heapq
+    n = len(pts)
+    lo = [min(p[k] for p in pts) for k in range(3)]
+    hi = [max(p[k] for p in pts) for k in range(3)]
+    diag = _len(_sub(hi, lo)) or 1.0
+    adj = _graph(pts, faces, diag, cancel)
+    c = _mul([sum(p[k] for p in pts) for k in range(3)], 1.0 / n)
+    root = min(range(n), key=lambda i: _len(_sub(pts[i], c)))
+    dist = [math.inf] * n
+    pred = [-1] * n
+    dist[root] = 0.0
+    heap = [(0.0, root)]
+    while heap:
+        d, a = heapq.heappop(heap)
+        if d > dist[a]:
+            continue
+        for b, w in adj[a].items():
+            nd = d + w
+            if nd < dist[b]:
+                dist[b], pred[b] = nd, a
+                heapq.heappush(heap, (nd, b))
+    if cancel():
+        raise RuntimeError("canceled")
+    reach = [i for i in range(n) if dist[i] < math.inf]
+    maxd = max(dist[i] for i in reach) or 1.0
+    h = maxd / bands
+    band = [min(bands - 1, int(dist[i] / h)) if dist[i] < math.inf else -1 for i in range(n)]
+    uf = _UF(n)
+    for a in reach:
+        for b in adj[a]:
+            if band[a] == band[b]:
+                uf.union(a, b)
+    comp_of, comps = {}, []
+    for i in reach:
+        r = uf.find(i)
+        if r not in comp_of:
+            comp_of[r] = len(comps)
+            comps.append({"verts": [], "band": band[i], "parent": None, "kids": []})
+        comps[comp_of[r]]["verts"].append(i)
+    cid = lambda i: comp_of[uf.find(i)]
+    for k, cp in enumerate(comps):
+        votes = {}
+        for i in cp["verts"]:
+            q = pred[i]
+            if q >= 0 and cid(q) != k:
+                votes[cid(q)] = votes.get(cid(q), 0) + 1
+        if votes:
+            cp["parent"] = max(votes, key=votes.get)
+    for k, cp in enumerate(comps):
+        if cp["parent"] is not None:
+            comps[cp["parent"]]["kids"].append(k)
+        cp["centroid"] = _mul([sum(pts[i][a] for i in cp["verts"]) for a in range(3)], 1.0 / len(cp["verts"]))
+    # prune short side branches (noise): leaf subtrees spanning < 2 bands when the parent has other children
+    def depth(k):
+        return 1 + max((depth(j) for j in comps[k]["kids"]), default=0)
+    changed = True
+    while changed:
+        changed = False
+        for k, cp in enumerate(comps):
+            if len(cp["kids"]) > 1:
+                keep = [j for j in cp["kids"] if depth(j) >= 3 or len(comps[j]["verts"]) > 0.03 * n]
+                if keep and len(keep) < len(cp["kids"]):
+                    cp["kids"] = keep
+                    changed = True
+    rootc = cid(root)
+    joints, index = [], {}
+
+    def size(k):
+        return len(comps[k]["verts"]) + sum(size(j) for j in comps[k]["kids"])
+    stack = [(rootc, None)]
+    while stack:
+        k, par = stack.pop()
+        cp = comps[k]
+        head = cp["centroid"]
+        if cp["kids"]:
+            main = max(cp["kids"], key=lambda j: depth(j))
+            tail = comps[main]["centroid"]
+        else:
+            ref = joints[par][2] if par is not None else head
+            far = max(cp["verts"], key=lambda i: _len(_sub(pts[i], ref)))
+            tail = pts[far]
+            if _len(_sub(tail, head)) < 1e-6:
+                tail = _add(head, [0, 0.02 * diag, 0])
+        index[k] = len(joints)
+        joints.append(["bone_%d" % len(joints), par, head, list(tail)])
+        for j in cp["kids"]:
+            stack.append((j, index[k]))
+    return joints
+
+
 def mock_rig(positions, faces, weights_mode, category, frame, cancel):
-    """Deterministic stand-in: spine through slab centroids along the principal axis + limb chains to extremities."""
+    """Deterministic stand-in for the AI: a geodesic Reeb-graph skeleton + inverse-distance weights. No GPU needed."""
     pts = [positions[i:i + 3] for i in range(0, len(positions), 3)]
     n = len(pts)
     if n < 4:
         raise ValueError("mesh has too few vertices")
-    step = max(1, n // 4000)
-    sample = pts[::step]
-    c = _mul([sum(p[k] for p in sample) for k in range(3)], 1.0 / len(sample))
-    lo = [min(p[k] for p in sample) for k in range(3)]
-    hi = [max(p[k] for p in sample) for k in range(3)]
-    height = hi[1] - lo[1]
-    axis = _principal_axis(sample, c)
-    # Humanoids and props are usually upright: prefer +Y when it's nearly as long as the principal axis.
+    lo = [min(p[k] for p in pts) for k in range(3)]
+    hi = [max(p[k] for p in pts) for k in range(3)]
     ext = [hi[k] - lo[k] for k in range(3)]
-    if category in ("humanoid", "prop") or ext[1] >= 0.8 * max(ext):
-        axis = [0.0, 1.0, 0.0]
-    if axis[1] < 0 or (abs(axis[1]) < 1e-6 and axis[0] < 0):
-        axis = _mul(axis, -1)
-    proj = [_dot(_sub(p, c), axis) for p in sample]
-    pmin, pmax = min(proj), max(proj)
-    span = (pmax - pmin) or 1.0
-
-    def slab_centroid(f, width=0.06):
-        t = pmin + f * span
-        sel = [p for p, q in zip(sample, proj) if abs(q - t) <= width * span]
-        if not sel:
-            return _add(c, _mul(axis, t))
-        return _mul([sum(p[k] for p in sel) for k in range(3)], 1.0 / len(sel))
-
-    stations = [0.48, 0.6, 0.72, 0.84, 0.95] if axis[1] > 0.9 else [0.15, 0.35, 0.55, 0.75, 0.92]
-    spine = [slab_centroid(f) for f in stations]
-    joints = []  # (name, parent, head, tail)
-    for i, p in enumerate(spine):
-        nxt = spine[i + 1] if i + 1 < len(spine) else _add(p, _mul(axis, 0.05 * span))
-        joints.append(["spine%d" % i if i else "root", i - 1 if i else None, p, nxt])
-    # extremities: far from the spine polyline, greedily separated
-    def spine_dist(p):
-        return min(_seg_dist(p, spine[i], spine[i + 1]) for i in range(len(spine) - 1))
-    cand = sorted(((spine_dist(p), p) for p in sample), key=lambda x: -x[0])
-    picked = []
-    for d, p in cand:
-        if cancel():
-            raise RuntimeError("canceled")
-        if d < 0.2 * span or len(picked) >= 6:
-            break
-        if all(_len(_sub(p, q)) > 0.12 * span for q in picked):
-            picked.append(p)
-    picked.sort(key=lambda p: (round(-_dot(_sub(p, c), axis), 3), p[0]))
-    for li, tip in enumerate(picked):
-        attach = min(range(len(spine)), key=lambda i: _len(_sub(spine[i], tip)))
-        start = spine[attach]
-        end = _lerp(start, tip, 0.94)
-        parent = attach
-        for j in range(3):
-            a = _lerp(start, end, j / 3.0 + (0.12 if j == 0 else 0))
-            b = _lerp(start, end, (j + 1) / 3.0)
-            joints.append(["limb%d_%d" % (li, j), parent, a, b])
-            parent = len(joints) - 1
+    joints = _reeb_skeleton(pts, faces, cancel)
     out = {
         "joints": [{"name": nm, "parent": par, "head": h, "tail": t} for nm, par, h, t in joints],
         "vertices": list(positions),
