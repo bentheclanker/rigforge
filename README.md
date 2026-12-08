@@ -236,6 +236,130 @@ How it works: the list uses Meshy's unified `GET /openapi/v2/tasks?type=&page_nu
 
 Tests (no live API calls): `tests/meshy-library.test.ts` (13) uses real local HTTP mocks of the v2 and v1 list, get and file endpoints: normalisation of v2/v1/rig/animation tasks, format preference, paging parameters, the v1 fallback, auth errors, fresh-URL re-fetch, retention errors, unfinished tasks and thumbnail host checks. `npm run smoke:meshy` (17 checks) runs the real app under Xvfb against a mock Meshy server. It opens the browser from the AI tab and checks the hint, thumbnails, infinite scroll and Load more across 3 pages, the type filter, search, "Use as rig task", Refresh, Import with clean-up and humanoid rig post-steps plus the library entry, and the retention error on an expired model. Screenshots are in `screenshots/meshy/`.
 
+## Local AI rigger (optional, runs on your own GPU)
+
+Rig tab → **Local AI rig**. An optional auto-rigger that runs a machine-learning model on your own NVIDIA GPU, fully offline. It handles humanoids, animals and creatures, and props, robots and odd shapes. It predicts a **free-form skeleton** that fits the model, and optionally **skin weights** too. Nothing is bundled in the RigForge installer. Everything is downloaded on demand into `%LOCALAPPDATA%\RigForge\local-ai` (Linux: `~/.local/share/RigForge/local-ai`).
+
+### Using it
+1. Select the mesh, open the Rig tab and click **Install local AI rigger…**. The requirements report opens first. It shows what RigForge found and the setup it picked (see below). Click **Install**. The steps run with progress and can be cancelled:
+   - portable Python 3.11 via uv;
+   - PyTorch for your GPU;
+   - the model dependencies;
+   - the model code at a pinned commit;
+   - the model weights at a pinned revision, SHA-256 checked, with resumable downloads;
+   - a GPU self-test.
+2. Choose the **Skin weights** each time:
+   - *AI-predicted weights*;
+   - *AI bones + RigForge heat weights* (RigForge's own heat solver).
+3. Optional toggles:
+   - **Humanoids: rename to Mixamo bones**. If the predicted skeleton looks like a biped (hips with two legs, a spine, a chest with two arms, a head), the bones are renamed to `mixamorig:*`, so the Animation presets work. Other shapes keep the model's names.
+   - **Humanoids: add finger bones from the mesh**. If the model gave a mapped humanoid no finger bones, RigForge finds the fingertips on the mesh and adds Thumb/Index/Middle/Ring/Pinky chains. Those bones get heat weights. Mitten hands get none.
+4. Click **Run Local AI rig**. RigForge starts the local bridge, which listens only on 127.0.0.1, and stops it when the app quits. A progress bar shows the stage, and **Cancel** works at any time. The result is a normal, editable armature: the skeleton tools, weight painting, undo/redo and export all work on it.
+5. **Repair** re-checks the PC and re-installs anything missing or changed. Weights whose checksums still match are kept. **Uninstall** deletes the folder. It refuses to delete any folder without RigForge's marker file.
+
+**Huge meshes.** The model runs on a decimated proxy (meshoptimizer; 50,000 faces by default, fewer on small GPUs). The returned frame is matched back onto the mesh by testing all 24 axis rotations plus scale and offset, because models normalise the mesh and may work Z-up. AI weights are then transferred to every vertex of the full mesh by an inverse-distance blend of the nearest proxy points (top 4 influences, normalised).
+
+### Requirements check and automatic setup
+At install and at every launch, RigForge detects:
+- each GPU's vendor, model, VRAM and compute capability (via `nvidia-smi`, falling back to WMI on Windows or `lspci` on Linux);
+- the driver and the highest CUDA version it supports;
+- RAM, free disk and CPU.
+
+From that it picks the best setup automatically:
+
+| Decision | Rule |
+|---|---|
+| GPU | The most capable usable NVIDIA GPU. Ranked by memory strategy, then precision, then compute capability, then VRAM. Pinned with `CUDA_VISIBLE_DEVICES` (PCI bus order). You can pick another GPU in the report. |
+| PyTorch build | PyTorch 2.7.1. **cu128** for Blackwell (RTX 50xx, sm_120, driver ≥ 570), also preferred for Turing–Hopper. **cu126** for Pascal/Volta (GTX 10xx; cu128 wheels drop sm_61) or drivers older than 570 (needs ≥ 560). Older than Pascal: not supported. |
+| Precision | bf16 on Ampere and newer, fp16 on Volta/Turing, fp32 on Pascal. |
+| Memory strategy | Fit to VRAM (estimated peaks for UniRig, half/fp32): *full* (skeleton and skin models loaded together, ~7.0 / 11.5 GB), *sequential* (one model at a time, ~4.5 / 7.5 GB), *chunked* (smaller proxy and skin chunks, ~3.5 / 6 GB), *offload* (smallest proxy + CPU retry on out-of-memory; needs 16 GB RAM, ~2.5 / 4 GB). 1 GB is kept free for the desktop. |
+| Model | UniRig by default. SkinTokens is offered as well on GPUs with 16 GB or more. |
+| CPU fallback | No usable NVIDIA GPU (AMD and Intel GPUs included; UniRig needs CUDA), but ≥ 16 GB RAM and ≥ 8 threads: CPU build, skeleton only, heat weights. Slow (minutes). |
+| Not supported | Otherwise RigForge says why (no CUDA GPU and too little RAM, driver too old, not enough disk…). The built-in template rigger keeps working. |
+
+If the GPU, driver or VRAM changes after install, the launch re-check shows a message in the Rig tab and suggests **Repair** to re-pick the setup.
+
+**What your PC gets** (RTX 5060 8 GB + GTX 1080 Ti 11 GB, driver 621.40, 16 GB RAM). Simulated in the tests with that exact `nvidia-smi` output:
+- **GPU 0, RTX 5060** (Blackwell, sm_120): bf16, PyTorch 2.7.1 + **cu128**, *sequential* strategy (one model at a time, ~4.4 GB peak), 50,000-face proxy, `CUDA_VISIBLE_DEVICES=0`, UniRig.
+- The GTX 1080 Ti is listed as also usable (fp32, cu126, sequential). It isn't chosen because the 5060 runs bf16.
+- Caveat: spconv, used by UniRig's *skin* model, has no published sm_120 kernels yet. If AI weights fail on the 5060, RigForge keeps the AI bones, computes heat weights and tells you. Choosing the GTX 1080 Ti in the report (cu126, fp32) is the alternative for AI weights.
+- About 15 GB of free disk is needed: ~5.4 GB of weights plus PyTorch, the environment and headroom. Free space is checked before anything is downloaded.
+
+### Models and why
+
+| | Code licence | Weights licence | What it does | Why / why not |
+|---|---|---|---|---|
+| **UniRig** (VAST-AI, SIGGRAPH 2025) **: default** | MIT | MIT (HF `VAST-AI/UniRig`) | Free-form skeleton for humans, animals and objects (autoregressive) + a skin-weight model | Permissive licence for code **and** weights (fine for commercial use in the UK). Any shape. Has a skin model. Runs on 8 GB with one model at a time. |
+| **SkinTokens** (VAST-AI) **: optional second** | MIT | MIT (HF `VAST-AI/SkinTokens`) | Newer, higher-quality rigging + skinning | Offered only on GPUs with ≥ 16 GB (needs ~14 GB and FlashAttention on Ampere or newer). |
+| Make-It-Animatable | MIT | Apache-2.0 | Humanoid only (Mixamo skeleton with fingers) | Rejected. Needs the gated Mixamo dataset files (Adobe terms) at runtime and PyTorch 2.1/cu121 (no Blackwell). Its bpy 4.3 pin conflicts with UniRig. |
+| Puppeteer / MagicArticulate | Apache-2.0 | | Articulation and skeletons | Rejected for now: Python 3.10 / PyTorch 2.1 / cu118 (no Blackwell). |
+| RigNet | GPL-3.0 | | Older skeleton + skinning | Rejected: GPL and dated. |
+
+Everything is downloaded from official sources at pinned versions:
+- UniRig code: GitHub `VAST-AI-Research/UniRig`, commit `6793c66`;
+- UniRig weights: Hugging Face `VAST-AI/UniRig`, revision `36842e2`, with SHA-256 checks;
+- SkinTokens: GitHub commit `273b691`, Hugging Face revision `79736ca`;
+- PyTorch: `download.pytorch.org`;
+- torch-scatter/cluster: `data.pyg.org`;
+- other Python packages: PyPI;
+- uv 0.13.13: Astral's GitHub releases, SHA-256 checked.
+
+Other licences in the local environment:
+- PyTorch: BSD-3;
+- uv: MIT/Apache-2.0;
+- spconv: Apache-2.0;
+- PyG torch-scatter/cluster: MIT;
+- **Blender's `bpy` module: GPL-3.0**. UniRig needs it to read and write meshes. It is installed from PyPI into your local environment only and is not redistributed by RigForge.
+
+RigForge's bridge (`tools/local-rig/`) is MIT and uses only the Python standard library. That includes the small FlashAttention shim, which uses PyTorch SDPA because FlashAttention has no Windows wheels and doesn't support Pascal/Turing.
+
+### How it is built
+- `electron/local-rig/sysinfo.ts`: detection and parsers.
+- `electron/local-rig/config.ts`: the decision table above.
+- `electron/local-rig/catalog.ts`: pinned sources and checksums.
+- `electron/local-rig/installer.ts`: uv, PyTorch, dependencies, code, weights, self-test, manifest, repair and uninstall.
+- `electron/local-rig/manager.ts`: IPC, launch re-check, and starting/stopping the bridge.
+- `tools/local-rig/rigforge_rig_server.py`: the localhost bridge.
+  - Endpoints: `/health`, `POST /rig`, `/jobs/<id>`, `/jobs/<id>/cancel`.
+  - It runs UniRig's own `extract` → skeleton → skin entry points with RigForge's precision and device settings.
+  - It retries the skeleton on the CPU after a GPU out-of-memory error.
+  - `--mock` uses a geometric stand-in (a geodesic Reeb-graph skeleton) that needs no GPU.
+- `src/rig/local-ai.ts`: proxy, frame alignment, weight transfer, Mixamo mapping, finger bones.
+- `src/ui/local-rig.ts`: the Rig tab section and the report.
+
+### Local rigger tests
+- `tests/local-rig-config.test.ts` (27):
+  - detection parsers: nvidia-smi CSV, driver/CUDA header, WMI, lspci;
+  - a 15-case setup table: your RTX 5060 + 1080 Ti, Blackwell 8 GB alone, Pascal 11 GB and 8 GB, Turing 6 GB, 4 GB Ampere (with 16 GB and with 8 GB RAM), RTX 4090 with SkinTokens, a dual-GPU 3090 + 4060, AMD only, no GPU, low disk, an old driver for Blackwell, Maxwell and macOS;
+  - forced GPU choice and the launch re-check.
+- `tests/local-rig-installer.test.ts` (11): the installer against a local mock HTTP server and a fake process runner. Covers:
+  - cu128 for your PC and cu126 for Pascal;
+  - repair without re-downloading;
+  - SHA-256 mismatch, a failing pip and a failing self-test;
+  - Range resume, cancel, refusing to uninstall a folder without the marker, and the Linux layout.
+- `tests/local-rig-bridge.test.ts` (6): spawns the real Python bridge in `--mock` mode and checks:
+  - health, input validation, progress stages, AI vs heat mode, cancel and errors;
+  - the renderer pipeline on its Z-up output: alignment, bones, weight transfer, Mixamo names.
+- `tests/local-ai.test.ts` (11):
+  - axis rotations and the nearest-point grid;
+  - proxy decimation, and Z-up frame recovery;
+  - bone ordering, cycles and duplicate names;
+  - weight transfer (≤ 4 influences, normalised);
+  - Mixamo mapping of an anonymous humanoid skeleton, and refusing a lion-like quadruped;
+  - finger bones on a simple hand.
+- `npm run smoke:localrig`: the real app under Xvfb with a simulated PC and a simulated installer (no downloads). Screenshots go to `screenshots/local-rig/`.
+  - Run 1 (your PC): requirements report → install with progress → AI-weights rig of the mannequin (Mixamo names, normalised weights, frame aligned) → undo/redo → heat-weights rig of a prop (names kept) → cancel → uninstall.
+  - Run 2 (low disk): the report explains why it can't install and the built-in rigger stays.
+
+### Local rigger limitations (please read)
+- **Real inference has not been run.** The build machine has no GPU. Every test uses the mock bridge, a simulated PC and simulated downloads. The real UniRig path (installer commands, patched configs, output parsing) follows UniRig's repository at the pinned commit, but it is untested end to end. The first real install on your PC is the real test. If a step fails, the error and log are shown in the report.
+- VRAM figures are estimates from the authors' guidance (">8 GB"), not measurements. If you hit out-of-memory, the skeleton is retried on the CPU. Repair re-picks the setup. A smaller proxy also helps.
+- The "offload" strategy is not true layer offloading. It means a smaller proxy, `expandable_segments`, and a CPU retry.
+- spconv on Blackwell (see above): AI weights may fall back to heat weights on the RTX 5060.
+- UniRig's skeletons are free-form, so bone counts and names vary. Mixamo renaming is a topology heuristic for bipeds, and finger bones from the mesh need separated fingers.
+- Model quality depends on the training data (Articulation-XL / Objaverse-style assets). Unusual shapes may need touch-ups with the skeleton tools.
+- AMD and Intel GPUs use the CPU fallback: UniRig needs CUDA, and there are no ROCm/DirectML builds of its dependencies on Windows.
+
 ## Virtual geometry
 
 RigForge 0.2.0 adds a Nanite-style virtualized geometry system. It lets you view multi-million-triangle scans and AI meshes, and thousands of instances of them, while drawing only about one triangle per pixel. You can use it from the **Geometry** menu, the **▦ Virtual Geometry** header button or **F9**.
@@ -466,6 +590,8 @@ tests/           unit tests;  scripts/ smoke test, screenshots, build helpers
 ```
 
 ## Known limitations (editor)
+
+- Local AI rigger: real inference is untested (no GPU on the build machine). See [Local rigger limitations](#local-rigger-limitations-please-read).
 
 - My Meshy models: only API-created Meshy tasks are listed, not models made on the meshy.ai website (see above). It is tested against mock servers only, not with a real Meshy key.
 - The Meshy, Tripo, Rodin and local clients are tested against mock HTTP servers (unit tests plus the end-to-end smoke tests). None has been run against the live paid APIs with a real key yet, so field names follow the providers' docs as of 8 Dec 2026.
