@@ -10,6 +10,8 @@ import type { FetchLike } from "./ai/provider";
 import { initAutoUpdate } from "./updater";
 import type { JobRequest } from "../shared/ai-types";
 import { electronImageDecoder, registerVgIpc } from "./vg/ipc";
+import { listMeshyModels, downloadMeshyModel, fetchMeshyThumbnail } from "./ai/meshy-library";
+import type { MeshyFormat } from "../shared/meshy-library-types";
 import { LibraryStore } from "./library";
 import { runCli } from "./vg/cli";
 
@@ -122,6 +124,13 @@ if (cliIndex >= 0) {
   ipcMain.handle("ai:meshyAnimations", async (_e, search: string) =>
     listMeshyAnimations({ keys: await vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl }, search),
   );
+  const meshyCtx = async () => ({ keys: await vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl });
+  ipcMain.handle("meshy:list", async (_e, opts) => listMeshyModels(await meshyCtx(), opts));
+  ipcMain.handle("meshy:download", async (_e, id: string, type: string, fmt?: MeshyFormat) => {
+    const r = await downloadMeshyModel(await meshyCtx(), String(id), String(type), fmt);
+    return { name: r.name, data: r.data, format: r.format, item: r.item };
+  });
+  ipcMain.handle("meshy:thumb", async (_e, url: string) => fetchMeshyThumbnail(await meshyCtx(), String(url)));
   ipcMain.on("app:title", (_e, t: string) => win?.setTitle(t));
   ipcMain.handle("ai:estimate", (_e, id: string, req: JobRequest) => registry.get(id)?.estimate?.(req) ?? null);
 

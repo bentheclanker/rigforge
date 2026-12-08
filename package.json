@@ -20,7 +20,8 @@
     "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/copy-installer.mjs",
     "smoke": "node scripts/smoke.mjs",
     "smoke:gen": "node scripts/gen-smoke.mjs",
-    "smoke:skeleton": "node scripts/skeleton-smoke.mjs"
+    "smoke:skeleton": "node scripts/skeleton-smoke.mjs",
+    "smoke:meshy": "node scripts/meshy-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

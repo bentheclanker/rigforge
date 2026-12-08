@@ -226,3 +226,22 @@ kbd { background: #1b1b1b; border: 1px solid #111; border-radius: 3px; padding: 
 .lib-prompt { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .lib-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 300px; }
 button.danger { background: #7a2e2a; border-color: #4f1c19; }
+
+/* ---------- My Meshy models ---------- */
+.dialog.meshy-dialog { width: min(980px, 95vw); max-height: 92vh; }
+.meshy-browser { display: flex; flex-direction: column; gap: 8px; }
+.meshy-hint { background: var(--bg3); border-left: 3px solid var(--warn); padding: 6px 8px; border-radius: 3px; color: var(--text); }
+.meshy-toolbar, .meshy-steps { gap: 8px; flex-wrap: wrap; align-items: center; }
+.meshy-toolbar input[type="search"] { flex: 1; min-width: 160px; background: #1b1b1b; border: 1px solid #111; border-radius: 4px; padding: 4px 7px; color: inherit; }
+.meshy-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; max-height: 58vh; overflow: auto; padding-right: 4px; }
+.meshy-card { background: var(--bg2); border: 1px solid #1a1a1a; border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 5px; }
+.meshy-card.pending { opacity: 0.6; }
+.meshy-thumb { width: 100%; aspect-ratio: 1; object-fit: contain; background: #161616; border-radius: 4px; }
+.meshy-info b { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.meshy-info .hint { margin: 1px 0; }
+.meshy-status.succeeded { color: var(--ok); }
+.meshy-status.failed { color: var(--err); }
+.meshy-actions { display: flex; gap: 4px; flex-wrap: wrap; }
+.meshy-more { grid-column: 1 / -1; justify-self: center; }
+.meshy-error, .meshy-empty, .meshy-loading { grid-column: 1 / -1; }
+.gen-callout .meshy-open { width: 100%; margin-top: 4px; }

@@ -1,3 +1,4 @@
+import type { MeshyFormat, MeshyListPage, MeshyListType, MeshyModelItem } from "./meshy-library-types";
 import type { CostEstimate, JobRequest, JobSnapshot, KeyStatus, ProviderInfo } from "./ai-types";
 import type { LibraryEntry, LibraryFile, LibraryResult, LibrarySummary } from "./library-types";
 
@@ -19,6 +20,9 @@ export interface RigForgeBridge {
   startJob(providerId: string, req: JobRequest, label: string): Promise<JobSnapshot>;
   cancelJob(id: string): Promise<void>;
   listJobs(): Promise<JobSnapshot[]>;
+  meshyList(opts: { type?: MeshyListType; page?: number; pageSize?: number }): Promise<MeshyListPage>;
+  meshyDownload(id: string, type: string, format?: MeshyFormat): Promise<{ name: string; data: Uint8Array; format: MeshyFormat; item: MeshyModelItem }>;
+  meshyThumb(url: string): Promise<string | null>;
   meshyAnimations(search: string): Promise<{ action_id: number; name: string; category: string }[]>;
   onJobUpdate(cb: (job: JobSnapshot) => void): void;
   onJobResult(cb: (job: JobSnapshot, files: { name: string; data: Uint8Array }[]) => void): void;

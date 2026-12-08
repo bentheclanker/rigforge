@@ -33,6 +33,7 @@ export class AIPanel {
   isTracked: (jobId: string) => boolean = () => false;
   onImported: ((job: JobSnapshot, files: { name: string; data: Uint8Array }[], objects: SceneObject[]) => Promise<void>) | null = null;
   onOpenGenerate: (() => void) | null = null;
+  onOpenMeshyModels: (() => void) | null = null;
   onOpenSettings: () => void = () => {};
 
   constructor(private ed: Editor, private cmds: Commands) {}
@@ -157,7 +158,8 @@ export class AIPanel {
     const ks = this.keys.get(p.id) || [];
     out.push(h("div.gen-callout", null,
       button("✦ Generate from prompt / reference sheet…", () => this.onOpenGenerate?.(), { cls: "primary", title: "Reference sheets, several view images or prompt files; cost estimate; clean up / rig / VG after (Ctrl+G)" }),
-      h("p.hint", null, "Or drop images / prompt files onto the viewport.")));
+      h("p.hint", null, "Or drop images / prompt files onto the viewport."),
+      button("📂 My Meshy models…", () => this.onOpenMeshyModels?.(), { cls: "meshy-open", title: "Import models you already generated with your Meshy API key" })));
     out.push(section("Provider",
       select(null, p.id, genProviders, (v) => {
         this.providerId = v;

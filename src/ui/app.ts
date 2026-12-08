@@ -10,6 +10,7 @@ import { h, clear } from "./dom";
 import { VGWorkspace } from "./vg";
 import { GenerateDialog, openLibrary, trackedJobs, IMAGE_EXT, PROMPT_EXT } from "./generate";
 import { runPostSteps } from "./generate-post";
+import { MeshyBrowser } from "./meshy-browser";
 import { IMPORT_EXTENSIONS } from "../io/import";
 import { confirmDialog, popupMenu, closePopup, MenuItem, openModal, promptDialog } from "./dialogs";
 
@@ -43,6 +44,7 @@ export class App {
   ai!: AIPanel;
   vg!: VGWorkspace;
   generate!: GenerateDialog;
+  meshyBrowser!: MeshyBrowser;
   private outliner = h("div.outliner-list");
   private statusText = h("span.status-text", null, "Ready");
   private statusStats = h("span.status-stats");
@@ -86,6 +88,8 @@ export class App {
       await runPostSteps(this, job, files, objs, t.steps, t.libraryId);
     };
     this.ai.onOpenGenerate = () => this.generate.open();
+    this.meshyBrowser = new MeshyBrowser(this);
+    this.ai.onOpenMeshyModels = () => this.meshyBrowser.open();
     this.setupDrop(viewportWrap);
     this.vp.onChangeHint = (t) => (this.hint.textContent = t);
     ed.ui.confirm = confirmDialog;
@@ -190,6 +194,7 @@ export class App {
         { separator: true, label: "" },
         { label: "Generate from prompt / reference sheet…", shortcut: "Ctrl+G", action: () => this.generate.open() },
         { label: "Prompt library…", action: () => openLibrary(this) },
+        { label: "My Meshy models (import)…", action: () => this.meshyBrowser.open() },
         { separator: true, label: "" },
         { label: "Settings & API keys…", shortcut: "Ctrl+,", action: () => this.openSettings() },
       ],
