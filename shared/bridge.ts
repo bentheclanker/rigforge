@@ -1,4 +1,5 @@
-import type { JobRequest, JobSnapshot, KeyStatus, ProviderInfo } from "./ai-types";
+import type { CostEstimate, JobRequest, JobSnapshot, KeyStatus, ProviderInfo } from "./ai-types";
+import type { LibraryEntry, LibraryFile, LibraryResult, LibrarySummary } from "./library-types";
 
 export interface OpenedFile { name: string; path: string; data: Uint8Array }
 
@@ -31,6 +32,21 @@ export interface RigForgeBridge {
   vgRead(handle: number, offset: number, length: number): Promise<Uint8Array>;
   vgClose(handle: number): Promise<void>;
   onVgProgress(cb: (id: string, msg: string, fraction: number | null) => void): void;
+  estimateCost(providerId: string, req: JobRequest): Promise<CostEstimate | null>;
+  libDir(): Promise<string>;
+  libList(query: string): Promise<LibrarySummary[]>;
+  libGet(id: string): Promise<LibraryEntry>;
+  libSave(entry: Partial<LibraryEntry> & Pick<LibraryEntry, "name" | "spec" | "sources" | "views" | "results">, files?: LibraryFile[]): Promise<LibraryEntry>;
+  libDuplicate(id: string): Promise<LibraryEntry>;
+  libRemove(id: string): Promise<void>;
+  libAddResult(id: string, result: Omit<LibraryResult, "model" | "thumbnail" | "rfvg">, files?: { model?: LibraryFile; thumbnail?: LibraryFile }): Promise<LibraryEntry>;
+  libAttach(id: string, patch: { rfvg?: string }): Promise<LibraryEntry>;
+  libRead(id: string, name: string): Promise<Uint8Array>;
+  libFilePath(id: string, name: string): Promise<string>;
+  libReveal(id?: string): Promise<string>;
+  /** Absolute path of a dropped/picked File (Electron webUtils), or "" in tests. */
+  pathForFile(file: File): string;
+  genReadRelative(baseFile: string, rel: string): Promise<OpenedFile>;
 }
 
 export interface VGBuildResult {

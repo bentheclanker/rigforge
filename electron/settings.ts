@@ -8,6 +8,10 @@ export interface AppSettings {
   decimateThreshold: number;
   decimateTarget: number;
   defaultProvider: string;
+  /** Generate dialog: post-step toggles remembered per preset id, the last preset, and the last generator. */
+  genPresets: Record<string, { cleanup: boolean; rig: "none" | "humanoid" | "meshy"; virtualGeometry: boolean }>;
+  genLastPreset: string;
+  genProvider: string;
 }
 
 export const defaultSettings: AppSettings = {
@@ -16,6 +20,9 @@ export const defaultSettings: AppSettings = {
   decimateThreshold: 200000,
   decimateTarget: 100000,
   defaultProvider: "meshy",
+  genPresets: {},
+  genLastPreset: "character",
+  genProvider: "meshy",
 };
 
 export class SettingsStore {

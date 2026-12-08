@@ -4,7 +4,7 @@ import type { Commands } from "./commands";
 import type { JobKind, JobSnapshot, KeyStatus, ProviderInfo } from "../../shared/ai-types";
 import { h, button, numberField, checkbox, select, section, row } from "./dom";
 
-const KIND_LABEL: Record<JobKind, string> = { textTo3D: "Text → 3D", imageTo3D: "Image → 3D", autoRig: "Auto-rig", animate: "Animate" };
+const KIND_LABEL: Record<JobKind, string> = { textTo3D: "Text → 3D", imageTo3D: "Image → 3D", multiImageTo3D: "Views → 3D", autoRig: "Auto-rig", animate: "Animate" };
 
 function toBase64(bytes: Uint8Array): string {
   let s = "";

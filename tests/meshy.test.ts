@@ -15,7 +15,7 @@ interface Call { method: string; url: string; headers: Record<string, string>; b
 function mockFetch(routes: Record<string, (c: Call) => { status?: number; json?: any; bytes?: Uint8Array; headers?: Record<string, string> }>) {
   const calls: Call[] = [];
   const fetch: FetchLike = async (url, init) => {
-    const c: Call = { method: init?.method || "GET", url, headers: init?.headers || {}, body: init?.body ? JSON.parse(init.body) : undefined };
+    const c: Call = { method: init?.method || "GET", url, headers: init?.headers || {}, body: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body };
     calls.push(c);
     const u = new URL(url);
     const key = Object.keys(routes).find((k) => {

@@ -10,6 +10,7 @@ import type { FetchLike } from "./ai/provider";
 import { initAutoUpdate } from "./updater";
 import type { JobRequest } from "../shared/ai-types";
 import { electronImageDecoder, registerVgIpc } from "./vg/ipc";
+import { LibraryStore } from "./library";
 import { runCli } from "./vg/cli";
 
 const argv = process.argv;
@@ -122,6 +123,27 @@ if (cliIndex >= 0) {
     listMeshyAnimations({ keys: await vault.get("meshy"), baseUrl: settings.data.baseUrls.meshy || "https://api.meshy.ai", fetch: fetchImpl }, search),
   );
   ipcMain.on("app:title", (_e, t: string) => win?.setTitle(t));
+  ipcMain.handle("ai:estimate", (_e, id: string, req: JobRequest) => registry.get(id)?.estimate?.(req) ?? null);
+
+  // Prompt / reference-sheet library: %APPDATA%/RigForge/library on Windows.
+  const library = new LibraryStore(path.join(userData, "library"));
+  ipcMain.handle("lib:dir", () => library.dir);
+  ipcMain.handle("lib:list", (_e, q: string) => library.list(q || ""));
+  ipcMain.handle("lib:get", (_e, id: string) => library.get(id));
+  ipcMain.handle("lib:save", (_e, entry, files) => library.save(entry, files || []));
+  ipcMain.handle("lib:duplicate", (_e, id: string) => library.duplicate(id));
+  ipcMain.handle("lib:remove", (_e, id: string) => library.remove(id));
+  ipcMain.handle("lib:addResult", (_e, id: string, result, files) => library.addResult(id, result, files || {}));
+  ipcMain.handle("lib:attach", (_e, id: string, patch) => library.attachToLatestResult(id, patch));
+  ipcMain.handle("lib:read", (_e, id: string, name: string) => library.readFile(id, name));
+  ipcMain.handle("lib:filePath", (_e, id: string, name: string) => library.filePath(id, name));
+  ipcMain.handle("lib:reveal", (_e, id?: string) => shell.openPath(id ? path.dirname(library.filePath(id, "entry.json")) : (fs.mkdirSync(library.dir, { recursive: true }), library.dir)));
+  // Images referenced by a prompt file, resolved next to it. Only image files.
+  ipcMain.handle("gen:readRelative", (_e, baseFile: string, rel: string) => {
+    if (!/\.(png|jpe?g|webp)$/i.test(rel)) throw new Error(`Not an image: ${rel}`);
+    const p = path.resolve(path.dirname(baseFile), rel);
+    return { name: path.basename(p), path: p, data: new Uint8Array(fs.readFileSync(p)) };
+  });
 
   Menu.setApplicationMenu(null);
   win = new BrowserWindow({

@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from "electron";
+import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type { RigForgeBridge } from "../shared/bridge";
 
 const api: RigForgeBridge = {
@@ -36,6 +36,26 @@ const api: RigForgeBridge = {
   onVgProgress: (cb) => {
     ipcRenderer.on("vg:progress", (_e, id, msg, f) => cb(id, msg, f));
   },
+  estimateCost: (id, req) => ipcRenderer.invoke("ai:estimate", id, req),
+  libDir: () => ipcRenderer.invoke("lib:dir"),
+  libList: (q) => ipcRenderer.invoke("lib:list", q),
+  libGet: (id) => ipcRenderer.invoke("lib:get", id),
+  libSave: (e, f) => ipcRenderer.invoke("lib:save", e, f),
+  libDuplicate: (id) => ipcRenderer.invoke("lib:duplicate", id),
+  libRemove: (id) => ipcRenderer.invoke("lib:remove", id),
+  libAddResult: (id, r, f) => ipcRenderer.invoke("lib:addResult", id, r, f),
+  libAttach: (id, p) => ipcRenderer.invoke("lib:attach", id, p),
+  libRead: (id, n) => ipcRenderer.invoke("lib:read", id, n),
+  libFilePath: (id, n) => ipcRenderer.invoke("lib:filePath", id, n),
+  libReveal: (id) => ipcRenderer.invoke("lib:reveal", id),
+  pathForFile: (f) => {
+    try {
+      return webUtils.getPathForFile(f);
+    } catch {
+      return "";
+    }
+  },
+  genReadRelative: (b, r) => ipcRenderer.invoke("gen:readRelative", b, r),
 };
 
 contextBridge.exposeInMainWorld("rf", api);

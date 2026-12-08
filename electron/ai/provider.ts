@@ -1,7 +1,7 @@
-import type { JobFile, JobRequest, JobState, ProviderInfo } from "../../shared/ai-types";
+import type { CostEstimate, JobFile, JobRequest, JobState, ProviderInfo } from "../../shared/ai-types";
 
 /** Minimal fetch signature so tests can inject a mock. */
-export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{
+export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | Uint8Array; signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
   headers: { get(name: string): string | null };
@@ -49,6 +49,8 @@ export interface AIProvider {
   poll(handle: JobHandle, req: JobRequest, ctx: ProviderContext): Promise<PollResult>;
   fetchResult(handle: JobHandle, req: JobRequest, ctx: ProviderContext): Promise<JobResult>;
   cancel?(handle: JobHandle, ctx: ProviderContext): Promise<void>;
+  /** Cost shown before sending (paid providers). Pure: no network. */
+  estimate?(req: JobRequest): CostEstimate;
   /** Cheap authenticated call used by the Settings "Test key" button. */
   testKey?(ctx: ProviderContext): Promise<string>;
 }
@@ -61,22 +63,35 @@ export class ProviderError extends Error {
 
 /** JSON request helper with auth, error mapping and 429 handling. */
 export async function requestJson(ctx: ProviderContext, method: string, path: string, body?: unknown, auth = true): Promise<any> {
-  const url = path.startsWith("http") ? path : ctx.baseUrl.replace(/\/+$/, "") + path;
-  const headers: Record<string, string> = { Accept: "application/json" };
+  const headers: Record<string, string> = {};
   if (body !== undefined) headers["Content-Type"] = "application/json";
-  if (auth) {
-    const key = ctx.keys.apiKey;
-    if (!key) throw new ProviderError("No API key saved for this provider. Add one in Settings → API keys.");
-    headers.Authorization = `Bearer ${key}`;
-  }
-  const res = await ctx.fetch(url, { method, headers, body: body === undefined ? undefined : JSON.stringify(body), signal: ctx.signal });
+  return send(ctx, method, path, body === undefined ? undefined : JSON.stringify(body), headers, auth);
+}
+
+/** multipart/form-data POST (Tripo uploads, Rodin generation). */
+export async function requestMultipart(ctx: ProviderContext, path: string, parts: Part[], auth = true): Promise<any> {
+  const { body, contentType } = buildMultipart(parts);
+  return send(ctx, "POST", path, body, { "Content-Type": contentType }, auth);
+}
+
+function authHeaders(ctx: ProviderContext): Record<string, string> {
+  const key = ctx.keys.apiKey;
+  if (!key) throw new ProviderError("No API key saved for this provider. Add one in Settings → API keys.");
+  return { Authorization: `Bearer ${key}` };
+}
+
+async function send(ctx: ProviderContext, method: string, path: string, body: string | Uint8Array | undefined, extra: Record<string, string>, auth: boolean): Promise<any> {
+  const url = path.startsWith("http") ? path : ctx.baseUrl.replace(/\/+$/, "") + path;
+  const headers: Record<string, string> = { Accept: "application/json", ...extra, ...(auth ? authHeaders(ctx) : {}) };
+  const res = await ctx.fetch(url, { method, headers, body, signal: ctx.signal });
   if (!res.ok) {
     let detail = "";
     try {
       const t = await res.text();
       try {
         const j = JSON.parse(t);
-        detail = j.message || j.error || j.detail || t;
+        detail = j.message || j.error || j.detail || j.text || t;
+        if (typeof detail === "object") detail = JSON.stringify(detail);
       } catch {
         detail = t;
       }
@@ -96,6 +111,40 @@ export async function requestJson(ctx: ProviderContext, method: string, path: st
     throw new ProviderError(`${map[res.status] || `HTTP ${res.status}`}${detail ? `: ${String(detail).slice(0, 300)}` : ""}`, res.status, retryAfterMs);
   }
   return res.json();
+}
+
+export type Part = [name: string, value: string | { filename: string; contentType: string; data: Uint8Array }];
+
+/** Builds a multipart/form-data body (RFC 7578) as bytes, so FetchLike stays a plain string/bytes interface. */
+export function buildMultipart(parts: Part[], boundary = `----RigForge${Date.now().toString(16)}${Math.random().toString(16).slice(2)}`): { body: Uint8Array; contentType: string } {
+  const enc = new TextEncoder();
+  const chunks: Uint8Array[] = [];
+  const esc = (s: string) => s.replace(/"/g, "%22").replace(/\r|\n/g, " ");
+  for (const [name, value] of parts) {
+    if (typeof value === "string") {
+      chunks.push(enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${esc(name)}"\r\n\r\n${value}\r\n`));
+    } else {
+      chunks.push(enc.encode(`--${boundary}\r\nContent-Disposition: form-data; name="${esc(name)}"; filename="${esc(value.filename)}"\r\nContent-Type: ${value.contentType}\r\n\r\n`));
+      chunks.push(value.data);
+      chunks.push(enc.encode("\r\n"));
+    }
+  }
+  chunks.push(enc.encode(`--${boundary}--\r\n`));
+  const n = chunks.reduce((s, c) => s + c.length, 0);
+  const body = new Uint8Array(n);
+  let o = 0;
+  for (const c of chunks) { body.set(c, o); o += c.length; }
+  return { body, contentType: `multipart/form-data; boundary=${boundary}` };
+}
+
+/** Decodes a data: URI into bytes + MIME type. */
+export function dataUriToBytes(uri: string): { mime: string; data: Uint8Array; ext: string } {
+  const m = uri.match(/^data:([^;,]+)?(;base64)?,(.*)$/s);
+  if (!m) throw new ProviderError("Image is not a data: URI.");
+  const mime = m[1] || "application/octet-stream";
+  const data = m[2] ? new Uint8Array(Buffer.from(m[3], "base64")) : new TextEncoder().encode(decodeURIComponent(m[3]));
+  const ext = mime === "image/png" ? "png" : mime === "image/webp" ? "webp" : mime === "image/jpeg" ? "jpg" : "bin";
+  return { mime, data, ext };
 }
 
 export async function download(ctx: ProviderContext, url: string): Promise<Uint8Array> {
