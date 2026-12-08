@@ -100,6 +100,20 @@ const steps = [
   { js: `(async () => { const { ed } = window.__rf; ed.setMode("object"); ed.selectOnly(ed.objects.find(o => o.kind === "armature").id); })()` },
   { input: [...key("Tab", ["control"]), ...key("A"), move(C.x + 50, C.y), ...key("R"), move(C.x + 50, C.y + 50), ...click(C.x + 50, C.y + 50), ...key("I")] },
   check("Ctrl+Tab, R, I keys a pose", `ed.mode === "pose" && ed.activeClip() && Object.keys(ed.activeClip().tracks).length === 25`),
+  // Timeline: drag the keyframe diamond at frame 0 to frame 10 with the real mouse, undo, then Ctrl+C / Ctrl+V keys
+  { js: `(async () => { const c = document.querySelector(".timeline-canvas"); const r = c.getBoundingClientRect(); const ed = window.__rf.ed;
+      const end = Math.max(30, Math.ceil(ed.activeClip().duration * ed.fps) + 5); const ppf = (c.clientWidth - 16) / end;
+      const X = (f) => Math.round(r.left + 8 + f * ppf), Y = Math.round(r.top + 18 + (r.height - 18) / 2);
+      return { __input: [{ type: "mouseMove", x: X(0), y: Y }, { type: "mouseDown", x: X(0), y: Y, button: "left", clickCount: 1 },
+        { type: "mouseMove", x: X(4), y: Y }, { type: "mouseMove", x: X(10), y: Y }, { type: "mouseUp", x: X(10), y: Y, button: "left", clickCount: 1 }] }; })()` },
+  check("dragging a key diamond moves the keys", `(() => { const c = ed.activeClip(); const fr = Object.values(c.tracks).flatMap(t => t.rotation.times.map(x => Math.round(x * 30))); return fr.length === 25 && fr.every(f => f === 10) && Math.round(ed.time * 30) === 10; })()`),
+  { input: [...key("Z", ["control"])] },
+  check("Ctrl+Z undoes the key drag", `Object.values(ed.activeClip().tracks).every(t => t.rotation.times.length === 1 && t.rotation.times[0] === 0)`),
+  { js: `(async () => { const { ed } = window.__rf; ed.setTime(0); })()` },
+  { input: [...key("C", ["control"])] },
+  { js: `(async () => { const { ed } = window.__rf; ed.setTime(20 / ed.fps); })()` },
+  { input: [...key("V", ["control"])] },
+  check("Ctrl+C / Ctrl+V copies keys to another frame", `(() => { const ts = Object.values(ed.activeClip().tracks).map(t => t.rotation.times.map(x => Math.round(x * 30)).join(",")); return ts.length === 25 && ts.every(s => s === "0,20"); })()`),
   { js: `(async () => { window.__rf.ed.addPresetClip("run"); })()` },
   // Armature edit: move the left hand tail joint with G along X, then leave edit mode; mesh stays bound
   { js: `(async () => { const { ed } = window.__rf; ed.playing = false; ed.setMode("object"); const a = ed.objects.find(o => o.kind === "armature"); ed.selectOnly(a.id);

@@ -154,15 +154,18 @@ if (cliIndex >= 0) {
       for (const s of steps) {
         try {
           if (s.wait) await new Promise((r) => setTimeout(r, s.wait));
+          let input = s.input;
           if (s.js) {
             const r = await win!.webContents.executeJavaScript(s.js, true);
-            if (r !== undefined) log(`step result: ${JSON.stringify(r)}`);
+            // A js step may return { __input: [...] } to send input events at coordinates measured in the page.
+            if (r && Array.isArray(r.__input)) input = r.__input;
+            else if (r !== undefined) log(`step result: ${JSON.stringify(r)}`);
           }
-          if (s.input) {
+          if (input) {
             // Real OS-level input events (keyboard + mouse), used by the smoke test.
             win!.focus();
             win!.webContents.focus();
-            for (const ev of s.input) {
+            for (const ev of input) {
               win!.webContents.sendInputEvent(ev);
               await new Promise((r) => setTimeout(r, 40));
             }

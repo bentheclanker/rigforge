@@ -3,7 +3,11 @@ import type { Commands } from "./commands";
 import { keyTimes } from "../rig/anim";
 import { h, button } from "./dom";
 
-/** Dope-sheet style timeline: frame ruler, keyframe diamonds for the active clip, draggable playhead. */
+/**
+ * Dope-sheet style timeline: frame ruler, keyframe diamonds for the active clip, draggable playhead.
+ * Drag a diamond to move those keys (selected bones, or all bones when none are selected; Esc or
+ * right-click cancels). Ctrl+C / Ctrl+V copy and paste the keys at the playhead (handled in app.ts).
+ */
 export class Timeline {
   el: HTMLElement;
   private canvas: HTMLCanvasElement;
@@ -11,6 +15,7 @@ export class Timeline {
   private clipLabel: HTMLElement;
   private playBtn: HTMLElement;
   private dragging = false;
+  private keyDragging = false;
   private dirty = true;
 
   constructor(private ed: Editor, private cmds: Commands) {
@@ -33,20 +38,57 @@ export class Timeline {
         h("span.flex"),
         button("◆ Key", () => ed.insertKeyframe(), { title: "Insert keyframe for selected bones (I)", cls: "small" })),
       h("div.timeline-track", null, this.canvas));
-    const setFromEvent = (e: PointerEvent) => {
+    const frameAt = (e: PointerEvent) => {
       const { f0, pxPerFrame } = this.range();
       const r = this.canvas.getBoundingClientRect();
-      const f = Math.max(0, Math.round(f0 + (e.clientX - r.left - 8) / pxPerFrame));
-      ed.playing = false;
-      ed.setTime(f / ed.fps);
+      return Math.max(0, Math.round(f0 + (e.clientX - r.left - 8) / pxPerFrame));
     };
+    const setFromEvent = (e: PointerEvent) => {
+      ed.playing = false;
+      ed.setTime(frameAt(e) / ed.fps);
+    };
+    this.canvas.tabIndex = 0; // focusable, so Ctrl+C / Ctrl+V / Delete work after clicking a key
     this.canvas.addEventListener("pointerdown", (e) => {
-      this.dragging = true;
+      if (e.button !== 0) {
+        if (ed.draggingKeys) ed.endKeyDrag(true);
+        return;
+      }
       this.canvas.setPointerCapture(e.pointerId);
+      this.canvas.focus();
+      const key = this.keyAt(e);
+      if (key !== null && ed.beginKeyDrag(key)) {
+        ed.playing = false;
+        ed.setTime(key / ed.fps);
+        this.keyDragging = true;
+        this.canvas.style.cursor = "ew-resize";
+        return;
+      }
+      this.dragging = true;
       setFromEvent(e);
     });
-    this.canvas.addEventListener("pointermove", (e) => this.dragging && setFromEvent(e));
-    this.canvas.addEventListener("pointerup", () => (this.dragging = false));
+    this.canvas.addEventListener("pointermove", (e) => {
+      if (this.keyDragging) return ed.dragKeysTo(frameAt(e));
+      if (this.dragging) return setFromEvent(e);
+      this.canvas.style.cursor = this.keyAt(e) !== null ? "ew-resize" : "";
+    });
+    const end = () => {
+      this.dragging = false;
+      if (this.keyDragging) {
+        this.keyDragging = false;
+        ed.endKeyDrag();
+      }
+    };
+    this.canvas.addEventListener("pointerup", end);
+    this.canvas.addEventListener("lostpointercapture", end);
+    this.canvas.addEventListener("keydown", (e) => {
+      const k = e.key.toLowerCase();
+      if (k === "escape" && this.keyDragging) {
+        this.keyDragging = false;
+        ed.endKeyDrag(true);
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    });
     for (const ev of ["time", "clips", "selection", "scene", "mode"] as const) ed.events.on(ev, () => (this.dirty = true));
     new ResizeObserver(() => (this.dirty = true)).observe(this.canvas);
     const tick = () => {
@@ -65,6 +107,25 @@ export class Timeline {
     const end = Math.max(30, Math.ceil((clip?.duration || 2) * fps) + 5);
     const w = this.canvas.clientWidth - 16;
     return { f0: 0, f1: end, pxPerFrame: w / end };
+  }
+
+  /** Frame of the key diamond under the pointer (keys of the selected bones when any are selected), or null. */
+  private keyAt(e: PointerEvent): number | null {
+    const clip = this.ed.activeClip();
+    if (!clip) return null;
+    const r = this.canvas.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    if (py < 18) return null; // ruler: always scrubs
+    const { pxPerFrame } = this.range();
+    const fps = this.ed.fps;
+    const sel = this.ed.selBones.size ? [...this.ed.selBones] : undefined;
+    let best: number | null = null, bestD = 7;
+    for (const t of keyTimes(clip, sel)) {
+      const f = Math.round(t * fps);
+      const d = Math.abs(8 + f * pxPerFrame - px);
+      if (d < bestD) { bestD = d; best = f; }
+    }
+    return best;
   }
 
   private jumpKey(dir: number) {

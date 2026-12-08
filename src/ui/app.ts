@@ -302,6 +302,10 @@ export class App {
     this.ed.editMergeByDistance(Math.max(1e-6, diag * 1e-4));
   }
 
+  private timelineFocused() {
+    return !!document.activeElement && this.timeline.el.contains(document.activeElement);
+  }
+
   async toggleVG(on?: boolean) {
     const next = on ?? !this.vg.active;
     if (next === this.vg.active) return;
@@ -351,6 +355,8 @@ export class App {
       if (k === "e") return done(), c.exportGLB(false);
       if (k === "i") return done(), c.importModel();
       if (k === "p") return done(), c.bind();
+      if (k === "c" && (ed.mode === "pose" || this.timelineFocused())) return done(), ed.copyKeyframes();
+      if (k === "v" && (ed.mode === "pose" || this.timelineFocused())) return done(), ed.pasteKeyframes();
       if (k === ",") return done(), this.openSettings();
       if (e.code === "Numpad1") return done(), vp.view("back");
       if (e.code === "Numpad3") return done(), vp.view("left");

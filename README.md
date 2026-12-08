@@ -1,13 +1,13 @@
 # RigForge
 
 A Blender-style desktop editor for **cleaning up, rigging and animating 3D characters**, whether you modelled them by hand or generated them with AI.
-Windows x64 (Electron + three.js). Version **0.1.0**: private testing build.
+Windows x64 (Electron + three.js). Version **0.2.0**: private testing build.
 
 ![Rigged mannequin mid-walk](screenshots/01-rigged-walk-pose-mode.png)
 
 ## What it does
 
-| Area | v0.1.0 |
+| Area | v0.2.0 |
 |---|---|
 | **UI** | Blender-like layout: menu bar, mode switcher, tool shelf, 3D viewport with navigation gizmo, outliner, properties tabs, timeline and status bar. Blender hotkeys (see below). |
 | **Import** | GLB, glTF, FBX, OBJ, STL. Skeletons, skin weights and animation clips come in from GLB/glTF/FBX. Meshes over a triangle threshold (default 200,000) prompt to decimate. |
@@ -17,9 +17,10 @@ Windows x64 (Electron + three.js). Version **0.1.0**: private testing build.
 | **AI mesh cleanup** | One-click cleanup (merge duplicates, remove floating bits, fix normals, centre and ground). Also individual steps, scale to height, decimate (meshoptimizer), and a health report (pieces, open and non-manifold edges). |
 | **Rigging** | Humanoid template with **Mixamo bone names** (`mixamorig:Hips` … 25 bones). Place 8 markers (auto-guessed, with mirroring), then fit. **Local automatic weights**: a heat-diffusion solver in a Web Worker. Armature edit mode: move joints, add, extrude, delete, rename and re-parent bones, plus a deform flag. |
 | **Weight painting** | Add, subtract, draw and smooth brushes with radius and strength (F / Shift+F). Auto-normalize. Ctrl+click a bone to pick its group. Blue-to-red heat display. |
-| **Animation** | Pose mode, keyframes (I / Alt+I) and a timeline with scrubbing, playback and keyframe jumps. Offline **walk, run and idle presets**, generated procedurally and retargeted to your rig's proportions (no Mixamo assets bundled). Multiple clips per rig. |
+| **Animation** | Pose mode, keyframes (I / Alt+I) and a timeline with scrubbing, playback, keyframe jumps, **drag-to-move keyframes** and **copy/paste keys**. Offline **walk, run and idle presets**, generated procedurally and retargeted to your rig's proportions (no Mixamo assets bundled). Multiple clips per rig. |
 | **AI providers** | **Meshy**: text-to-3D and image-to-3D (meshy-7.1, meshy-6, meshy-6-lite), auto-rig, and animation library. A **custom endpoint** provider can be templated to any async HTTP 3D API. Providers sit behind a pluggable `AIProvider` interface (`electron/ai/provider.ts`). Each provider's base URL is editable. Results are imported automatically. |
 | **API keys** | Entered in Settings and encrypted with Electron `safeStorage` (Windows DPAPI) in `%APPDATA%/RigForge/keys.json`. Only the last 4 characters are ever shown. Keys stay in the main process and are never hard-coded or logged. |
+| **Virtual geometry (new in 0.2.0)** | Nanite-style virtualized geometry for huge scans, AI meshes and thousands of instances: offline cluster-DAG builder, paged `.rfvg` files, a WebGPU renderer with GPU culling, per-cluster LOD, a software rasterizer and streaming. See [Virtual geometry](#virtual-geometry). |
 | **Undo** | Ctrl+Z / Ctrl+Shift+Z across modelling, rigging, painting and animation (60 steps). |
 
 ## Keyboard and mouse
@@ -47,6 +48,8 @@ Windows x64 (Electron + three.js). Version **0.1.0**: private testing build.
 | H / Alt+H | Hide / unhide |
 | Ctrl+P | Bind selected mesh to armature with automatic weights |
 | I / Alt+I | Insert / delete keyframe |
+| Drag a ◆ in the timeline | Move those keys (selected bones, or all bones when none are selected). Esc or right-click cancels; Ctrl+Z undoes |
+| Ctrl+C / Ctrl+V (Pose mode or timeline focused) | Copy the keys at the playhead / paste them at the playhead |
 | Alt+R / Alt+G | Clear pose |
 | Space | Play / pause |
 | ← → / ↑ ↓ | Previous/next frame / keyframe |
@@ -56,6 +59,7 @@ Windows x64 (Electron + three.js). Version **0.1.0**: private testing build.
 | Ctrl+N / O / S / Shift+S | New / open / save / save as |
 | Ctrl+I / Ctrl+E | Import / export GLB |
 | Ctrl+, | Settings and API keys |
+| F9 | Virtual Geometry workspace on/off |
 
 ## Typical workflow
 
@@ -72,6 +76,173 @@ Open **Settings** (⚙ top-right, or Ctrl+,). Under **API keys**, paste your Mes
 Meshy API access needs a paid Meshy plan. Approximate costs in credits: text-to-3D about 30 (20 for the shape plus 10 for texture), image-to-3D 20–35, auto-rig 5, and 3 per animation action.
 Each provider's **Base URL** can be changed, for example to point at a proxy. The **Custom endpoint** section maps any async JSON API that returns a task id and later a GLB URL.
 
+## Virtual geometry
+
+RigForge 0.2.0 adds a Nanite-style virtualized geometry system. It lets you view multi-million-triangle scans and AI meshes, and thousands of instances of them, while drawing only about one triangle per pixel. You can use it from the **Geometry** menu, the **▦ Virtual Geometry** header button or **F9**.
+
+![Stanford XYZ RGB dragon, cluster view](screenshots/vg/21-dragon-clusters.png)
+
+### Using it
+
+- **Build from file…** converts a `.glb`, `.gltf`, `.fbx`, `.obj`, `.ply` or `.stl` file into a `.rfvg` file. The build runs on worker threads in the main process, then the result opens.
+- **Build selected** converts the selected editor mesh. This covers anything you imported or generated with AI, and its base-colour texture is baked into vertex colours.
+- **Open .rfvg…** opens a file you already built. **Instances** sets an N×N grid of copies, up to 64×64 = 4096.
+- **Debug views:** Lit, Clusters, Triangles, LOD level, HW / SW raster, Overdraw, Residency (streamed pages) and Instances.
+- **Controls:**
+  - the error threshold in pixels;
+  - toggles for occlusion culling, frustum culling and the software raster;
+  - LOD on/off;
+  - **Freeze culling**, which keeps the current cut so you can fly around and inspect it.
+- **Stats overlay:**
+  - instances visible, frustum-culled and occluded;
+  - clusters tested, LOD-rejected, occluded, HW, SW and post-pass;
+  - triangles drawn by HW and SW;
+  - GPU time (timestamp queries) and CPU time;
+  - resident pages, pool size and VRAM.
+
+You can also build from the command line:
+
+```bash
+RigForge.exe --build-vg scan.ply scan.rfvg [--workers N] [--chunk TRIS] [--meta key=value]
+node dist-electron/vg-cli.cjs scan.ply scan.rfvg            # dev checkout, after npm run build
+```
+
+Each build also writes `<out>.rfvg.build.json` with timings and statistics. Running the build through `RigForge.exe` bakes glTF textures into vertex colours. The plain-Node CLI can't decode images, so it skips textures and prints a warning.
+
+### Architecture
+
+**Offline builder** (`src/vg/build`, `electron/vg`)
+1. **Load and prepare.** The mesh is welded, degenerate and duplicate triangles are removed, and smooth normals are computed.
+2. **Cluster.** The mesh is split into meshlets of up to 128 triangles and 128 vertices (meshoptimizer).
+3. **Group.** Neighbouring clusters are grouped, 16 per group, by shared-edge adjacency.
+4. **Simplify.** Each group is merged and simplified to 50% with **its group border locked**, then re-split into clusters. This repeats until a single root remains.
+   - If the normal simplifier stalls, a "sloppy" simplifier runs instead. It keeps border vertices locked and is checked afterwards to confirm the borders survived.
+5. **Errors and bounds.** Every cluster stores its own (sphere, error) pair and its parent group's (sphere, error) pair.
+   - **Errors are monotonic:** a parent's error = max(simplify error, max child error), the same rule as meshoptimizer's `clusterlod`.
+   - **Spheres nest:** each parent sphere encloses its children's spheres.
+   - Together these make the LOD decision consistent, so any cut through the DAG is crack-free, with no popping between neighbours.
+6. **Large inputs.** Meshes are split into 500k-triangle chunks that build in parallel on `worker_threads`, using a SharedArrayBuffer for positions. Each chunk's DAG stops at 16 or fewer clusters, and a global merge then continues simplifying across chunk borders. This keeps peak memory near the input size times a small constant.
+7. **Finalize.**
+   - **BVH.** A per-level BVH (up to 8 children per node, up to 32 clusters per leaf) is built under one root.
+   - **Pages.** Clusters are packed into **pages** of up to 8192 vertices and triangles. Pages hold whole groups, sorted coarse-to-fine and in Morton order. The root page is always resident. Each page records its dependency pages (the coarser groups its clusters were generated from).
+   - **Compression.** Pages are compressed with meshoptimizer's vertex and index codecs.
+
+**`.rfvg` format v1** (`src/vg/format.ts`, little-endian)
+
+| Section | Contents |
+|---|---|
+| Header (128 B) | Magic `RFVG`, version, counts (clusters, nodes, pages, groups), maxDepth, levels, bounding sphere, source triangle count, table offsets, JSON metadata offset |
+| Cluster table (24 × u32 per cluster) | Bounds sphere, LOD sphere and error, parent sphere and error, own page, child page, vertex/triangle offsets within the page, counts, level, group ids |
+| BVH node table (12 × u32) | Culling sphere, LOD sphere, max error, first child/cluster, count, leaf flag |
+| Page table (8 × u32) | File offset, compressed sizes, vertex/triangle counts, dependency list |
+| Page data | Per page: meshopt-encoded vertex stream (20 B/vertex: position f32×3, octahedral normal snorm16×2, sRGB rgba8) and meshopt-encoded index stream (page-local u32 indices, repacked at load to 3×u8 cluster-local indices per triangle) |
+
+**WebGPU runtime** (`src/vg/runtime`). Each frame runs entirely on the GPU, apart from reading back a few counters.
+
+1. **Main pass.** Tests against the *previous* frame's HZB, using the previous view-projection.
+   - Instance culling: frustum, then HZB.
+   - Persistent BVH traversal, one node level per dispatch, ping-ponging between work queues.
+   - Per-cluster frustum, LOD and HZB tests.
+   - Surviving clusters go to the HW queue (large triangles) or the SW queue (clusters whose triangles are about a pixel or smaller). Occluded items are saved for the post pass.
+2. **Raster.**
+   - **HW raster:** indirect instanced draw into `depth32float` (reversed infinite Z) plus an `r32uint` visibility target.
+   - **SW raster:** a compute shader rasterizes small triangles into a storage-buffer visibility buffer.
+3. **HZB.** Built from the merged HW and SW depth (an r32float min-depth mip chain).
+4. **Post pass.** Everything that was occluded in the main pass is re-tested against the *new* HZB and rasterized if now visible. This is the standard two-pass occlusion scheme, so disocclusions don't flicker. The HZB is then rebuilt for the next frame.
+5. **Shade.** A fullscreen pass decodes the visibility id, fetches the triangle and lights it, or draws a debug view.
+
+**Visibility-buffer packing.** WebGPU has no 64-bit atomics, so the SW raster uses two 32-bit passes:
+1. `atomicMax(depth, bitcast<u32>(z))`. Reversed Z means larger is nearer, and positive floats order the same as their bit patterns.
+2. Re-rasterize, and write `id` where the stored depth equals this fragment's depth.
+
+The id is `(visibleClusterIndex << 7) | triangleIndex` (128 triangles per cluster). That allows about 33.5M visible clusters per frame; the runtime caps visible clusters at 1M (1<<20). Ties at exactly equal depth resolve to whichever id was written last, which is harmless for shading. HW and SW results are merged in the shade pass by picking the nearer depth.
+
+**LOD rule.** The GPU and the CPU reference (`src/vg/select.ts`) use the same rule. For each cluster:
+- `refine = projectedError(lodSphere, lodError) > threshold`
+- `render = resident(own page) && (!refine || child page not resident) && projectedError(parentSphere, parentError) > threshold`
+
+Because errors are monotonic and spheres nest, this picks exactly one cut through the DAG, and missing pages fall back to coarser, already resident clusters.
+
+**Streaming** (`streaming.ts`).
+- The GPU writes page requests (for in-frustum clusters that want to refine but whose child page isn't resident) and "used this frame" stamps into a readback ring.
+- The CPU loads requested pages in priority order, and their dependencies first. Reads are async (`vg:read` IPC in the app, `fetch`/fs in the harness), and pages are decompressed and uploaded into a fixed-size GPU page pool.
+- Eviction is LRU and only touches pages that weren't used in the last 2 frames and that no resident page depends on.
+- The root pages never leave the pool.
+
+**WebGL fallback** (`fallback.ts`). Used when WebGPU isn't available. It builds 4 discrete LOD cuts from the DAG by absolute error (finest about 1M triangles, then ¼, 1⁄16 and 1⁄64) and draws them as `InstancedMesh` buckets chosen per instance by distance, with CPU frustum culling. It has no streaming, occlusion culling or SW raster.
+
+### Measured results (Linux box, headless, WebGPU on SwiftShader, a CPU software GPU)
+
+**Test asset:** the [Stanford XYZ RGB dragon](https://graphics.stanford.edu/data/3Dscanrep/), 7,219,045 triangles and 3,609,600 vertices with per-vertex colour (`xyzrgb_dragon.ply`, 137,162,963 B). Licence: Stanford 3D Scanning Repository, free for research and non-commercial use with credit to the Stanford Computer Graphics Laboratory and XYZ RGB Inc. It isn't bundled.
+
+| Build | Input | `.rfvg` | Triangles | Clusters | Levels | Pages | Time |
+|---|---|---|---|---|---|---|---|
+| XYZ RGB dragon (PLY) | 137,162,963 B | 132,886,424 B | 7,219,045 | 114,159 | 19 | 2,034 | load 1.38 s + build 14.0 s (4 workers), peak RSS 2.49 GB |
+| Stanford bunny (FBX, three.js examples) | 8,067,084 B | 636,172 B | 30,338 | 484 | 9 | 10 | 0.18 s |
+| Spot (OBJ, Keenan Crane, public domain) | 330,624 B | 124,448 B | 5,856 | 93 | 7 | 3 | 0.07 s |
+| Avocado (GLB, Khronos samples, CC0) | 8,110,040 B | 14,812 B | 682 | 12 | 4 | 2 | 0.02 s |
+
+For the dragon, the `.rfvg` holds **every LOD level** (14.46M triangles in total) in about the size of the source PLY: 368 MB of raw pages compress to 121.6 MB. The Avocado's size is mostly its texture, which a CLI build drops. The root page that must stay resident is 2 clusters and 139 triangles.
+
+**Rendering, 1280×720, 1 px error threshold:**
+- **Single dragon.** One instance drew 95,825 triangles (22,619 HW + 73,206 SW) out of the 7.2M source triangles, with 47 of 2,034 pages resident. The GPU cut matches the CPU reference exactly (same cluster set) in 3 views:
+  - mid: 887 clusters, 106,851 triangles;
+  - close: 2,432 clusters, 297,291 triangles;
+  - far: 616 clusters, 72,975 triangles.
+- **Instance grid.** Each case below was measured over steady-state frames. "Source" means instances × 7.2M triangles.
+
+| Instances (source triangles) | Culling | Visible / frustum-culled instances | Clusters occluded | Triangles drawn (HW + SW) | GPU time / frame (SwiftShader) |
+|---|---|---|---|---|---|
+| 1,024 (7.39 G) | frustum + 2-pass HZB occlusion | 783 / 241 | 157,168 | 13,801,130 (13,439 + 13,787,691) | 2,121 ms |
+| 1,024 | frustum only | 783 / 241 | 0 | 33,226,682 | 5,003 ms |
+| 1,024 | none | 1,024 / 0 | 0 | 49,042,806 | 6,596 ms |
+| 4,096 (29.6 G) | frustum + 2-pass HZB occlusion | 3,021 / 1,075 | 244,308 | 19,501,160 (10,797 + 19,490,363) | 3,275 ms |
+| 4,096 | frustum only | 3,021 / 1,075 | 0 | 47,889,291 | 7,829 ms |
+| 4,096 | none | 4,096 / 0 | 0 | 89,750,414 | 10,616 ms |
+
+The grid is 32×32 or 64×64 dragons on a ground-level camera, using one shared `.rfvg` and only 45 resident pages (3.5 MB read from disk). Occlusion culling cuts the drawn triangles by 2.4× (1,024) and 2.5× (4,096) compared with frustum-only, and GPU time drops with it. Distant instances are almost entirely SW-rasterized. Their source would be 7–30 billion triangles.
+
+- **Streaming under pressure.** With a 12 MB pool (64 page slots, about 3% of the asset), close-ups of 5 different parts of the dragon loaded 1,087 pages and evicted 1,023, always staying at 64 resident, with no GPU errors.
+- **WebGL fallback.** 16×16 instances drew 19.5M triangles, with 209 instances visible after CPU frustum culling.
+
+**Timings are from SwiftShader, which runs the GPU on the CPU, so they are not representative.** Expect them to be orders of magnitude faster on real hardware. Real Windows GPU performance has not been measured yet.
+
+### Debug screenshots
+
+`screenshots/vg/` holds the in-app captures:
+- the dragon in each debug view (`20`–`27`);
+- 1024 instances: lit, instance ids and HW/SW (`30`–`32`);
+- the frozen culling cut seen from above, showing what the ground camera actually drew (`33`), next to the live view (`34`).
+
+`screenshots/vg/harness/` holds the headless-harness captures: the bunny, the dragon, 32×32 and 64×64 grids, the WebGL fallback, and residency with small pools.
+
+### Tests
+
+`npm test` runs these virtual-geometry tests:
+- `tests/vg.test.ts`:
+  - errors are monotonic and spheres nest, for single and chunked builds;
+  - `.rfvg` round-trips, and octahedral normals decode correctly;
+  - LOD cuts of the closed test sphere are **watertight** (every edge, keyed by exact vertex position, is used by exactly 2 triangles), with all pages resident and under partial residency;
+  - BVH traversal equals brute force (6 views × 4 thresholds);
+  - streaming converges;
+  - child-page links are correct.
+- `tests/vg-loaders.test.ts`: OBJ, PLY (ASCII and binary) and GLB parsing, plus sample FBX, GLB and OBJ builds when the samples are present.
+
+The headless WebGPU harness (`scripts/vg-harness`, scenarios in `scripts/vg-scenarios`) runs Electron under Xvfb with SwiftShader WebGPU.
+
+### Virtual geometry limitations
+
+- **Real GPU performance on Windows is unverified.** All GPU numbers come from SwiftShader on Linux.
+- **No UVs or texture sampling.** Colour is per-vertex (sRGB rgba8). Textures are baked into vertex colours at build time, and only in-app or through `RigForge.exe --build-vg`. Fine textures on low-poly meshes lose detail.
+- Normals are recomputed smooth, so hard edges and split normals are lost.
+- No backface culling (meshes are drawn double-sided), and no materials beyond vertex colour plus simple lighting.
+- Instances are static, with uniform scale (no skinning or deformation). Virtual geometry is a viewer and renderer, separate from the editable/riggable mesh.
+- The screen-space error metric is conservative. The coarsest levels of a scan keep fairly large errors, so LOD is somewhat finer than strictly needed.
+- **Freeze culling** stops LOD and culling updates on purpose, so it's for inspection only.
+- Draco-compressed glTF isn't supported (meshopt-compressed is).
+- The WebGL fallback has no streaming and loads all its cut levels up front.
+- AI-generated meshes are supported through the same GLB, FBX and OBJ paths. No paid AI service was called to test this.
+
 ## Building
 
 Requirements: Node 22+ and npm. Building the Windows installer on Linux also needs Wine.
@@ -84,6 +255,7 @@ npm test             # unit tests (Vitest)
 npm run smoke        # end-to-end UI test with real keyboard/mouse under Xvfb (Linux), incl. a mock Meshy API
 npm run screenshots  # regenerate ./screenshots (Xvfb)
 npm run dist:win     # unsigned NSIS x64 installer → release/ and dist-win/
+node scripts/vg-screenshots.mjs   # in-app VG end-to-end run + screenshots/vg (Xvfb, WebGPU on SwiftShader)
 ```
 
 The installer is **unsigned**, so Windows SmartScreen shows "Windows protected your PC". Click *More info*, then *Run anyway*.
@@ -119,11 +291,16 @@ src/core/        PolyMesh (n-gon mesh), mesh operators, decimation, scene object
 src/rig/         humanoid template, auto-weights (+ worker), animation clips, walk/run/idle presets, mannequin
 src/io/          import (GLB/glTF/FBX/OBJ/STL), GLB export, .rigforge projects
 src/editor/      editor state, undo, viewport (picking, transforms, brush), overlays
-src/ui/          menus, panels, timeline, settings, AI panel, hotkeys
+src/ui/          menus, panels, timeline, settings, AI panel, hotkeys, VG workspace (vg.ts)
+src/vg/build/    VG builder: mesh prep, cluster DAG, BVH + page packing (finalize), chunked build
+src/vg/io/       VG loaders: PLY, OBJ, glTF/GLB (own parsers), FBX/STL (three.js)
+src/vg/runtime/  WebGPU renderer, WGSL shaders, page streamer, WebGL fallback
+src/vg/format.ts .rfvg reader/writer;  src/vg/select.ts CPU reference LOD cut
+electron/vg/     worker-thread build pool, CLI, IPC
 tests/           unit tests;  scripts/ smoke test, screenshots, build helpers
 ```
 
-## Known limitations (v0.1.0)
+## Known limitations (editor)
 
 - The Meshy client is tested against mocked HTTP (unit tests plus the end-to-end smoke test). It hasn't been run against the live Meshy API with a real key yet.
 - Windows behaviour has been checked by building the installer, not by running it on real Windows hardware. Development and testing ran on Linux under Xvfb with software WebGL.

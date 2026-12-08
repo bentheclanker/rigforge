@@ -60,6 +60,81 @@ export function deleteKeysAt(clip: ClipData, boneNames: string[], time: number) 
   }
 }
 
+const KINDS = [["rotation", 4], ["position", 3], ["scale", 3]] as const;
+type Kind = (typeof KINDS)[number][0];
+
+/** Keys copied from one frame: per bone, per channel, the key value. */
+export interface KeyClipboard { bones: Record<string, Partial<Record<Kind, number[]>>> }
+
+/**
+ * Moves every key at `from` (± half a frame) to `to` for the given bones (all when omitted).
+ * A key already at `to` on the same channel is replaced. Extends the clip duration if needed.
+ * Returns the number of channel keys moved.
+ */
+export function moveKeys(clip: ClipData, from: number, to: number, boneNames?: string[]): number {
+  const eps = 0.5 / clip.fps;
+  if (Math.abs(from - to) <= eps * 0.5) return 0;
+  to = Math.max(0, to);
+  let moved = 0;
+  for (const [name, t] of Object.entries(clip.tracks)) {
+    if (boneNames && !boneNames.includes(name)) continue;
+    for (const [kind, stride] of KINDS) {
+      const tr = t[kind];
+      if (!tr) continue;
+      const i = tr.times.findIndex((x) => Math.abs(x - from) <= eps);
+      if (i < 0) continue;
+      const value = tr.values.slice(i * stride, i * stride + stride);
+      tr.times.splice(i, 1);
+      tr.values.splice(i * stride, stride);
+      setKey(tr, to, value, eps);
+      moved++;
+    }
+  }
+  if (moved && to > clip.duration) clip.duration = to;
+  return moved;
+}
+
+/** Copies the keys at `time` for the given bones (all when omitted). Returns null when there are none. */
+export function copyKeys(clip: ClipData, time: number, boneNames?: string[]): KeyClipboard | null {
+  const eps = 0.5 / clip.fps;
+  const out: KeyClipboard = { bones: {} };
+  let n = 0;
+  for (const [name, t] of Object.entries(clip.tracks)) {
+    if (boneNames && !boneNames.includes(name)) continue;
+    for (const [kind, stride] of KINDS) {
+      const tr = t[kind];
+      const i = tr ? tr.times.findIndex((x) => Math.abs(x - time) <= eps) : -1;
+      if (!tr || i < 0) continue;
+      (out.bones[name] = out.bones[name] || {})[kind] = tr.values.slice(i * stride, i * stride + stride);
+      n++;
+    }
+  }
+  return n ? out : null;
+}
+
+/**
+ * Pastes copied keys at `time` (replacing keys there). With `boneNames`, only those bones are pasted.
+ * Bones missing from `available` (e.g. a different rig) are skipped. Returns the number of channel keys written.
+ */
+export function pasteKeys(clip: ClipData, cb: KeyClipboard, time: number, boneNames?: string[], available?: Set<string>): number {
+  const eps = 0.5 / clip.fps;
+  time = Math.max(0, time);
+  let n = 0;
+  for (const [name, chans] of Object.entries(cb.bones)) {
+    if (boneNames && !boneNames.includes(name)) continue;
+    if (available && !available.has(name)) continue;
+    const t = (clip.tracks[name] = clip.tracks[name] || {});
+    for (const [kind] of KINDS) {
+      const v = chans[kind];
+      if (!v) continue;
+      setKey((t[kind] = t[kind] || { times: [], values: [] }), time, v, eps);
+      n++;
+    }
+  }
+  if (n && time > clip.duration) clip.duration = time;
+  return n;
+}
+
 /** Sorted unique key times (seconds) for the given bones (all bones when omitted). */
 export function keyTimes(clip: ClipData, boneNames?: string[]): number[] {
   const set = new Set<number>();

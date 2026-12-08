@@ -1,7 +1,7 @@
 {
   "name": "rigforge",
   "productName": "RigForge",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A Blender-style 3D editor for cleaning up, rigging and animating hand-made and AI-made characters.",
   "author": "bentheclanker",
   "license": "UNLICENSED",

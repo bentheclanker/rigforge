@@ -9,8 +9,12 @@ directories:
 files:
   - dist/**
   - dist-electron/**
+  - "!dist-electron/vg-harness*"
   - package.json
 asar: true
+# worker_threads can't load a script from inside app.asar
+asarUnpack:
+  - dist-electron/vg-worker.cjs
 win:
   target:
     - target: nsis

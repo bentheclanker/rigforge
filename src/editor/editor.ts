@@ -10,7 +10,7 @@ import { importFile, IMPORT_EXTENSIONS } from "../io/import";
 import { exportGLB } from "../io/export";
 import { HumanoidMarkers, MARKER_NAMES, buildBones, fitHumanoid, guessMarkers, BoneDef } from "../rig/humanoid";
 import { computeAutoWeights, AutoWeightInput, AutoWeightResult } from "../rig/autoweights";
-import { ClipData, applyClipAt, deleteKeysAt, insertKey, newClip } from "../rig/anim";
+import { ClipData, KeyClipboard, applyClipAt, cloneClip, copyKeys, deleteKeysAt, insertKey, moveKeys, newClip, pasteKeys } from "../rig/anim";
 import { bakePreset } from "../rig/presets";
 import { makeMannequin } from "../rig/mannequin";
 
@@ -682,7 +682,7 @@ export class Editor {
   }
 
   serializeForSave(): string {
-    const data = serializeProject(this.objects, this.textures, true, { savedAt: new Date().toISOString(), app: "RigForge 0.1.0", time: this.time });
+    const data = serializeProject(this.objects, this.textures, true, { savedAt: new Date().toISOString(), app: `RigForge ${__APP_VERSION__}`, time: this.time });
     return JSON.stringify(data);
   }
 
@@ -1011,6 +1011,112 @@ export class Editor {
     const names = this.selBones.size ? [...this.selBones] : arm.bones.map((b) => b.name);
     this.history.run("Delete keyframe", () => deleteKeysAt(clip, names, this.time));
     this.events.emit("clips", undefined);
+  }
+
+  /** Keys copied with copyKeyframes (Ctrl+C in Pose mode / timeline). */
+  keyClipboard: KeyClipboard | null = null;
+
+  /** Bones the timeline/key ops act on: the selected bones, or every bone when none are selected. */
+  private keyBones(arm: ArmatureObject) {
+    return this.selBones.size ? [...this.selBones] : arm.bones.map((b) => b.name);
+  }
+
+  /** Moves the keys at frame `from` to frame `to` (selected bones, or all) as one undo step. */
+  moveKeyframes(from: number, to: number): number {
+    const arm = this.activeArmature;
+    const clip = this.activeClip(arm);
+    if (!arm || !clip) return 0;
+    const n = this.history.run("Move keyframes", () => moveKeys(clip, from / this.fps, to / this.fps, this.keyBones(arm)));
+    if (n) this.afterKeyEdit();
+    return n;
+  }
+
+  private keyDrag: { clip: ClipData; original: ClipData["tracks"]; duration: number; from: number; to: number } | null = null;
+
+  /** Starts dragging the keys at `frame`. Returns false when there are no keys there (for the acting bones). */
+  beginKeyDrag(frame: number): boolean {
+    const arm = this.activeArmature;
+    const clip = this.activeClip(arm);
+    if (!arm || !clip || !copyKeys(clip, frame / this.fps, this.keyBones(arm))) return false;
+    this.history.begin();
+    this.keyDrag = { clip, original: cloneClip(clip).tracks, duration: clip.duration, from: frame, to: frame };
+    return true;
+  }
+
+  /** Moves the dragged keys to `frame`, always from the drag-start state so passing over other keys never eats them. */
+  dragKeysTo(frame: number) {
+    const d = this.keyDrag;
+    const arm = this.activeArmature;
+    if (!d || !arm) return;
+    frame = Math.max(0, Math.round(frame));
+    if (frame === d.to) return;
+    d.to = frame;
+    d.clip.tracks = JSON.parse(JSON.stringify(d.original));
+    d.clip.duration = d.duration;
+    moveKeys(d.clip, d.from / this.fps, frame / this.fps, this.keyBones(arm));
+    this.time = frame / this.fps;
+    this.afterKeyEdit();
+    this.events.emit("time", this.time);
+  }
+
+  /** Ends a key drag; `cancel` restores the keys. */
+  endKeyDrag(cancel = false) {
+    const d = this.keyDrag;
+    if (!d) return;
+    this.keyDrag = null;
+    if (cancel) {
+      d.clip.tracks = d.original;
+      d.clip.duration = d.duration;
+      this.history.cancel();
+      this.afterKeyEdit();
+      return;
+    }
+    this.history.commit("Move keyframes");
+    if (d.to !== d.from) this.status(`Moved keys from frame ${d.from} to ${d.to}`, "ok");
+  }
+
+  get draggingKeys() {
+    return !!this.keyDrag;
+  }
+
+  private afterKeyEdit() {
+    this.markDirty();
+    this.applyTime();
+    this.events.emit("clips", undefined);
+  }
+
+  copyKeyframes(): number {
+    const arm = this.activeArmature;
+    const clip = this.activeClip(arm);
+    if (!arm || !clip) return 0;
+    const cb = copyKeys(clip, this.time, this.keyBones(arm));
+    if (!cb) {
+      this.status("No keyframes at this frame to copy.", "warn");
+      return 0;
+    }
+    this.keyClipboard = cb;
+    const bones = Object.keys(cb.bones).length;
+    this.status(`Copied keys of ${bones} bone(s) from frame ${Math.round(this.time * this.fps)}`, "ok");
+    return bones;
+  }
+
+  pasteKeyframes(): number {
+    const arm = this.activeArmature;
+    if (!arm) return 0;
+    if (!this.keyClipboard) {
+      this.status("Nothing copied yet: select a frame with keys and press Ctrl+C.", "warn");
+      return 0;
+    }
+    const cb = this.keyClipboard;
+    const available = new Set(arm.bones.map((b) => b.name));
+    const n = this.history.run("Paste keyframes", () => pasteKeys(this.ensureClip(arm), cb, this.time, this.selBones.size ? [...this.selBones] : undefined, available));
+    if (!n) {
+      this.status("None of the copied bones exist on this rig (or are selected).", "warn");
+      return 0;
+    }
+    this.afterKeyEdit();
+    this.status(`Pasted ${n} key(s) at frame ${Math.round(this.time * this.fps)}`, "ok");
+    return n;
   }
 
   clearPose(selectedOnly: boolean) {
