@@ -57,6 +57,8 @@ export class DagBuilder {
   private stamp: Int32Array;
   private local: Int32Array;
   private stampId = 0;
+  sloppyFallback = !(typeof process !== "undefined" && process.env?.VG_NO_SLOPPY);
+  sloppyGroups = 0;
 
   constructor(public positions: Float32Array) {
     const n = positions.length / 3;
@@ -212,7 +214,7 @@ export class DagBuilder {
 
   /** Runs simplification rounds on `frontier` until done. Returns the remaining frontier. */
   run(frontier: number[], opts: DagOptions = {}): { frontier: number[]; rounds: number } {
-    const groupSize = opts.groupSize ?? 8;
+    const groupSize = opts.groupSize ?? 16;
     const stopAt = opts.stopAt ?? 1;
     const maxAttempts = opts.maxAttempts ?? 3;
     let rounds = 0;
@@ -255,14 +257,26 @@ export class DagBuilder {
     }
     const { verts, localIdx, localPos } = this.compact(merged);
     const target = Math.floor(triCount / 2) * 3;
-    const [simp, err] = MeshoptSimplifier.simplify(localIdx, localPos, 3, target, 1e30, ["LockBorder", "ErrorAbsolute"]);
+    let [simp, err] = MeshoptSimplifier.simplify(localIdx, localPos, 3, target, 1e30, ["LockBorder", "ErrorAbsolute"]);
+    if (simp.length / 3 > triCount * 0.85 && this.sloppyFallback) {
+      // stuck (typically: little interior left between locked borders) -> sloppy simplification with the
+      // group border vertices locked; error is scaled up to account for the lower quality (as in meshoptimizer's clusterlod)
+      const lock = borderLocks(localIdx, verts.length);
+      const [s2, e2] = MeshoptSimplifier.simplifySloppy(localIdx, localPos, 3, lock, target, 3.4e38);
+      if (s2.length / 3 <= triCount * 0.85 && bordersIntact(localIdx, s2, lock)) {
+        simp = s2;
+        err = e2 * MeshoptSimplifier.getScale(localPos, 3) * 2;
+        this.sloppyGroups++;
+      }
+    }
     if (simp.length / 3 > triCount * 0.85) return null;
     let maxChild = 0, level = 0;
     for (const id of ids) {
       maxChild = Math.max(maxChild, this.clusters[id].lodError);
       level = Math.max(level, this.clusters[id].level);
     }
-    const error = err + maxChild;
+    // monotonic: never below any child's error (meshoptimizer clusterlod: max(previous, current))
+    const error = Math.max(err, maxChild);
     const sphere = mergeSpheres(ids.map((id) => this.clusters[id].lodSphere));
     const gid = this.groups.length;
     const simpGlobal = new Uint32Array(simp.length);
@@ -285,4 +299,35 @@ export class DagBuilder {
     this.groups.push({ members: [...ids], generated, error, sphere, level });
     return generated;
   }
+}
+
+/** Vertices on the open border of a triangle set (edges used by exactly one triangle). */
+function borderLocks(idx: Uint32Array, nverts: number): Uint8Array {
+  const count = new Map<number, number>();
+  for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
+    const a = idx[t + e], b = idx[t + ((e + 1) % 3)];
+    const k = a < b ? a * nverts + b : b * nverts + a;
+    count.set(k, (count.get(k) || 0) + 1);
+  }
+  const lock = new Uint8Array(nverts);
+  for (const [k, c] of count) if (c === 1) { lock[Math.floor(k / nverts)] = 1; lock[k % nverts] = 1; }
+  return lock;
+}
+
+/** True if every border edge of `before` (both ends locked) still exists in `after` exactly once. */
+function bordersIntact(before: Uint32Array, after: Uint32Array, lock: Uint8Array): boolean {
+  const n = lock.length;
+  const edges = (idx: Uint32Array) => {
+    const m = new Map<number, number>();
+    for (let t = 0; t < idx.length; t += 3) for (let e = 0; e < 3; e++) {
+      const a = idx[t + e], b = idx[t + ((e + 1) % 3)];
+      if (!lock[a] || !lock[b]) continue;
+      const k = a < b ? a * n + b : b * n + a;
+      m.set(k, (m.get(k) || 0) + 1);
+    }
+    return m;
+  };
+  const eb = edges(before), ea = edges(after);
+  for (const [k, c] of eb) if (c === 1 && ea.get(k) !== 1) return false;
+  return true;
 }

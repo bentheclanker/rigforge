@@ -5,3 +5,4 @@ release/
 dist-win/
 *.log
 .vite/
+scripts/vg-harness/harness.js

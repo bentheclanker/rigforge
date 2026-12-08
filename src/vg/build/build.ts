@@ -11,6 +11,15 @@ export interface BuildOptions {
   name?: string;
   meta?: Record<string, any>;
   onProgress?: (msg: string, fraction?: number) => void;
+  /** Builds chunks (e.g. in worker threads). Default: sequentially in-process. */
+  runChunks?: (positions: Float32Array, chunks: Uint32Array[], onDone: (i: number) => void) => Promise<ChunkResult[]>;
+}
+
+/** Expands chunk triangle ids into a global-vertex index buffer. */
+export function chunkIndices(indices: Uint32Array, tris: Uint32Array) {
+  const idx = new Uint32Array(tris.length * 3);
+  for (let k = 0; k < tris.length; k++) for (let j = 0; j < 3; j++) idx[k * 3 + j] = indices[tris[k] * 3 + j];
+  return idx;
 }
 
 /** Serializable result of building one chunk (positions referenced by global vertex id). */
@@ -56,16 +65,15 @@ export async function buildVirtualGeometry(src: SourceMesh, opts: BuildOptions =
   const triCount = mesh.indices.length / 3;
   let dag: { clusters: BuildCluster[]; groups: BuildGroup[]; rounds: number };
   if (triCount > chunkTris) {
-    const chunks = splitChunks(mesh.positions, mesh.indices, chunkTris);
-    const results: ChunkResult[] = [];
-    chunks.forEach((tris, i) => {
-      opts.onProgress?.(`Building chunk ${i + 1}/${chunks.length}`, 0.05 + 0.75 * (i / chunks.length));
-      const idx = new Uint32Array(tris.length * 3);
-      for (let k = 0; k < tris.length; k++) for (let j = 0; j < 3; j++) idx[k * 3 + j] = mesh.indices[tris[k] * 3 + j];
-      results.push(buildChunk(mesh.positions, idx, 16));
-    });
+    const chunks = splitChunks(mesh.positions, mesh.indices, chunkTris).map((t) => chunkIndices(mesh.indices, t));
+    let done = 0;
+    const onDone = () => { done++; opts.onProgress?.(`Built chunk ${done}/${chunks.length}`, 0.05 + 0.75 * (done / chunks.length)); };
+    opts.onProgress?.(`Building ${chunks.length} chunks`, 0.05);
+    const results = opts.runChunks
+      ? await opts.runChunks(mesh.positions, chunks, onDone)
+      : chunks.map((idx) => { const r = buildChunk(mesh.positions, idx, 16); onDone(); return r; });
     opts.onProgress?.("Merging chunks", 0.82);
-    dag = mergeChunks(mesh.positions, results);
+    dag = mergeChunks(mesh.positions, results, (m) => opts.onProgress?.(`merge ${m}`));
   } else {
     opts.onProgress?.("Building cluster DAG", 0.1);
     const r = buildChunk(mesh.positions, mesh.indices, 1, (m) => opts.onProgress?.(m));
@@ -75,7 +83,7 @@ export async function buildVirtualGeometry(src: SourceMesh, opts: BuildOptions =
   const fin = finalize({
     positions: mesh.positions, normals: mesh.normals, colors: mesh.colors, clusters: dag.clusters, groups: dag.groups,
     sourceTriangles: mesh.stats.inputTris, sourceVertices: mesh.stats.inputVerts,
-    meta: { name: opts.name || "mesh", generator: "RigForge 0.2.0", rounds: dag.rounds, prep: mesh.stats, buildSeconds: (Date.now() - t0) / 1000, ...(opts.meta || {}) },
+    meta: { name: opts.name || "mesh", generator: "RigForge 0.2.0", rounds: dag.rounds, prep: mesh.stats, chunks: triCount > chunkTris ? Math.ceil(triCount / chunkTris) : 1, buildSeconds: (Date.now() - t0) / 1000, ...(opts.meta || {}) },
   });
   const file = writeRfvg(fin);
   opts.onProgress?.("Done", 1);
