@@ -25,6 +25,17 @@ const api: RigForgeBridge = {
     ipcRenderer.on("ai:result", (_e, job, files) => cb(job, files));
   },
   setTitle: (t) => ipcRenderer.send("app:title", t),
+  vgPickInput: () => ipcRenderer.invoke("vg:pickInput"),
+  vgPickRfvg: () => ipcRenderer.invoke("vg:pickRfvg"),
+  vgPickOutput: (n) => ipcRenderer.invoke("vg:pickOutput", n),
+  vgBuildFile: (id, i, o) => ipcRenderer.invoke("vg:buildFile", id, i, o),
+  vgBuildMesh: (id, n, m, o) => ipcRenderer.invoke("vg:buildMesh", id, n, m, o),
+  vgOpen: (p) => ipcRenderer.invoke("vg:open", p),
+  vgRead: (h, o, l) => ipcRenderer.invoke("vg:read", h, o, l),
+  vgClose: (h) => ipcRenderer.invoke("vg:close", h),
+  onVgProgress: (cb) => {
+    ipcRenderer.on("vg:progress", (_e, id, msg, f) => cb(id, msg, f));
+  },
 };
 
 contextBridge.exposeInMainWorld("rf", api);

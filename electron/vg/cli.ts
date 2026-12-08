@@ -31,9 +31,6 @@ export async function runCli(argv: string[], extra: Partial<NodeBuildOptions> = 
     loadSeconds: r.loadSeconds, buildSeconds: r.seconds, prep: r.prep, stats: r.stats, warnings: r.warnings,
   };
   console.log("[vg] RESULT " + JSON.stringify(summary));
+  try { (await import("node:fs")).writeFileSync(output + ".build.json", JSON.stringify(summary, null, 2)); } catch { /* ignore */ }
   return 0;
-}
-
-if (require.main === module) {
-  runCli(process.argv.slice(2)).then((c) => process.exit(c), (e) => { console.error(e); process.exit(1); });
 }

@@ -168,3 +168,22 @@ kbd { background: #1b1b1b; border: 1px solid #111; border-radius: 3px; padding: 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #444; border-radius: 5px; }
 ::-webkit-scrollbar-track { background: transparent; }
+
+/* ---------- Virtual geometry workspace ---------- */
+.vg-view { position: absolute; inset: 0; background: #1d1f24; z-index: 5; }
+.vg-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+.vg-stats { position: absolute; left: 10px; top: 10px; background: rgba(16, 17, 20, 0.82); border: 1px solid var(--bg4); border-radius: 6px; padding: 7px 10px; font: 11px/1.55 ui-monospace, Consolas, monospace; pointer-events: none; max-width: 60%; }
+.vg-stat { display: flex; gap: 10px; }
+.vg-stat .k { color: var(--dim); width: 74px; flex: none; }
+.vg-stat .v { color: #e6e6e6; white-space: nowrap; }
+.vg-banner { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: rgba(80, 60, 10, 0.92); color: #ffe7a8; border-radius: 6px; padding: 6px 12px; display: none; max-width: 70%; }
+.vg-panel { position: absolute; right: 10px; top: 10px; width: 250px; max-height: calc(100% - 20px); overflow: auto; background: rgba(28, 29, 33, 0.94); border: 1px solid var(--bg4); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; }
+.vg-title { font-weight: 700; color: var(--accent2); }
+.vg-sub { color: var(--dim); font-weight: 600; margin-top: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+.vg-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.vg-row button { flex: 1; }
+.vg-field { display: grid; grid-template-columns: 96px 1fr auto; align-items: center; gap: 6px; }
+.vg-field input[type=number], .vg-field select { width: 100%; }
+.vg-check { display: flex; gap: 6px; align-items: center; }
+.vg-asset b { color: #ddd; }
+.header .vg-toggle.active { background: var(--accent); color: #fff; }

@@ -9,11 +9,20 @@ import { listMeshyAnimations } from "./ai/meshy";
 import type { FetchLike } from "./ai/provider";
 import { initAutoUpdate } from "./updater";
 import type { JobRequest } from "../shared/ai-types";
+import { electronImageDecoder, registerVgIpc } from "./vg/ipc";
+import { runCli } from "./vg/cli";
 
 const argv = process.argv;
 if (process.platform === "linux" && (process.env.RIGFORGE_BASIC_STORE === "1" || argv.some((a) => a.startsWith("--automation=")))) {
   // Lets safeStorage work on headless Linux (CI and screenshots) without a keyring. Never used on Windows.
   app.commandLine.appendSwitch("password-store", "basic");
+}
+if (process.platform === "linux" && (process.env.RIGFORGE_WEBGPU_SWIFTSHADER === "1" || argv.some((a) => a.startsWith("--automation=")))) {
+  // Headless Linux (CI / screenshots): software WebGPU via SwiftShader Vulkan. Windows uses the real GPU (WebGPU is on by default there).
+  app.commandLine.appendSwitch("enable-unsafe-webgpu");
+  app.commandLine.appendSwitch("enable-features", "Vulkan");
+  app.commandLine.appendSwitch("use-vulkan", "swiftshader");
+  app.commandLine.appendSwitch("use-webgpu-adapter", "swiftshader");
 }
 const argVal = (name: string) => argv.find((a) => a.startsWith(`--${name}=`))?.split("=").slice(1).join("=");
 const userDataOverride = argVal("user-data");
@@ -22,7 +31,19 @@ if (userDataOverride) app.setPath("userData", userDataOverride);
 let win: BrowserWindow | null = null;
 const log = (m: string) => console.log(`[rigforge] ${m}`);
 
-app.whenReady().then(() => {
+// CLI mode: RigForge.exe --build-vg <input> [output.rfvg] [--workers N] [--chunk TRIS]
+const cliIndex = argv.indexOf("--build-vg");
+if (cliIndex >= 0) {
+  app.whenReady().then(async () => {
+    let code = 1;
+    try {
+      code = await runCli(argv.slice(cliIndex + 1), { decodeImage: electronImageDecoder });
+    } catch (e: any) {
+      console.error(e?.stack || e);
+    }
+    app.exit(code);
+  });
+} else app.whenReady().then(() => {
   const userData = app.getPath("userData");
   const vault = new KeyVault(path.join(userData, "keys.json"), {
     isAvailable: () => safeStorage.isAsyncEncryptionAvailable(),
@@ -88,6 +109,7 @@ app.whenReady().then(() => {
       return { ok: false, message: e?.message || String(e) };
     }
   });
+  registerVgIpc(() => win, log);
   ipcMain.handle("settings:get", () => settings.data);
   ipcMain.handle("settings:set", (_e, patch) => {
     settings.update(patch);

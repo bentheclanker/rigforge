@@ -1,6 +1,7 @@
 // Headless test/benchmark page for the VG runtime (scripts/vg-harness). Not part of the app bundle.
 import { readTables } from "./format";
 import { VGRenderer, VGInstance } from "./runtime/renderer";
+import { VGFallback } from "./runtime/fallback";
 import { lookAt, trsY } from "./runtime/camera";
 import { readHeader } from "./format";
 import { selectBVH } from "./select";
@@ -8,7 +9,7 @@ import { selectBVH } from "./select";
 const req = (window as any).require;
 const fs = req("fs");
 
-let r: VGRenderer | null = null;
+let r: any = null;
 const canvas = document.getElementById("c") as HTMLCanvasElement;
 let cam = { eye: [0, 0, 3], target: [0, 0, 0], fovY: 0.9, near: 0.01 };
 const assets: { radius: number; center: number[] }[] = [];
@@ -23,8 +24,8 @@ function reader(path: string) {
 }
 
 const api = {
-  async init(poolMB = 256) {
-    r = await VGRenderer.create(canvas, { poolMB });
+  async init(poolMB = 256, fallback = false) {
+    r = fallback ? new VGFallback(canvas) : await VGRenderer.create(canvas, { poolMB });
     if (!r) return "no webgpu";
     return r.adapterInfo || "ok";
   },
@@ -69,6 +70,7 @@ const api = {
     return { stats: st, wallMsPerFrame: (performance.now() - t0) / n };
   },
   async settle(max = 200) {
+    if (!r.settle) { await api.frame(); return { frames: 1, stats: r.lastStats }; }
     const n = await r!.settle(() => api.frame(), max);
     return { frames: n, stream: { ...r!.streamer!.stats }, stats: r!.lastStats };
   },

@@ -7,6 +7,7 @@ import { Timeline } from "./timeline";
 import { AIPanel } from "./ai";
 import { openSettings } from "./settings";
 import { h, clear } from "./dom";
+import { VGWorkspace } from "./vg";
 import { confirmDialog, popupMenu, closePopup, MenuItem, openModal, promptDialog } from "./dialogs";
 
 const MODES: { id: Mode; label: string }[] = [
@@ -37,6 +38,7 @@ export class App {
   props!: PropertiesPanel;
   timeline!: Timeline;
   ai!: AIPanel;
+  vg!: VGWorkspace;
   private outliner = h("div.outliner-list");
   private statusText = h("span.status-text", null, "Ready");
   private statusStats = h("span.status-stats");
@@ -48,17 +50,20 @@ export class App {
 
   constructor(root: HTMLElement) {
     const viewportHost = h("div.viewport");
+    const viewportWrap = h("div.viewport-wrap", null, viewportHost, this.busy);
     root.appendChild(h("div.app", null,
       this.menubar(),
       this.header,
       h("div.main", null,
         this.toolbar,
-        h("div.viewport-wrap", null, viewportHost, this.busy),
+        viewportWrap,
         h("div.sidebar", null, h("div.outliner", null, h("div.panel-title", null, "Scene"), this.outliner), h("div.prop-wrap", { id: "props" }))),
       h("div.timeline-wrap", { id: "timeline" }),
       h("div.statusbar", null, this.statusText, h("span.flex"), this.statusStats)));
     const ed = this.ed;
     this.vp = new Viewport(ed, viewportHost);
+    this.vg = new VGWorkspace(this, viewportWrap);
+    ed.events.on("selection", () => this.vg.active && this.vg.renderPanel());
     this.cmds = new Commands(ed, this.vp);
     this.ai = new AIPanel(ed, this.cmds);
     this.props = new PropertiesPanel(ed, this.cmds, this.ai);
@@ -184,6 +189,13 @@ export class App {
         { separator: true, label: "" },
         { label: this.vp.grid.visible ? "Hide grid" : "Show grid", action: () => (this.vp.grid.visible = !this.vp.grid.visible) },
       ],
+      Geometry: () => [
+        { label: this.vg?.active ? "Close Virtual Geometry workspace" : "Virtual Geometry workspace", shortcut: "F9", action: () => this.toggleVG() },
+        { separator: true, label: "" },
+        { label: "Build virtual geometry from file…", action: async () => { await this.toggleVG(true); this.vg.buildFromFileDialog(); } },
+        { label: "Build virtual geometry from selected mesh…", action: async () => { await this.toggleVG(true); this.vg.buildFromSelected(); }, disabled: !ed().activeMesh },
+        { label: "Open .rfvg…", action: async () => { await this.toggleVG(true); this.vg.openDialog(); } },
+      ],
       Help: () => [
         { label: "Keyboard shortcuts", action: () => this.showShortcuts() },
         { label: "About RigForge", action: () => this.showAbout() },
@@ -230,6 +242,7 @@ export class App {
     if (ed.fitting) this.header.appendChild(h("span.header-info.accent", null, "Fitting humanoid rig: place the markers, then Rig tab → Fit"));
     this.header.appendChild(this.hint);
     this.header.appendChild(h("span.flex"));
+    this.header.appendChild(h("button.vg-toggle", { class: this.vg?.active ? "active" : "", title: "Virtual Geometry workspace (F9): Nanite-style clustered LOD, GPU culling, streaming", onclick: () => this.toggleVG() }, "▦ Virtual Geometry"));
     this.header.appendChild(h("button.icon-btn", { title: "Undo (Ctrl+Z)", onclick: () => this.cmds.undo() }, "↶"));
     this.header.appendChild(h("button.icon-btn", { title: "Redo (Ctrl+Shift+Z)", onclick: () => this.cmds.redo() }, "↷"));
   }
@@ -289,9 +302,18 @@ export class App {
     this.ed.editMergeByDistance(Math.max(1e-6, diag * 1e-4));
   }
 
+  async toggleVG(on?: boolean) {
+    const next = on ?? !this.vg.active;
+    if (next === this.vg.active) return;
+    await this.vg.show(next);
+    this.renderHeader();
+  }
+
   private onKey(e: KeyboardEvent) {
     const t = e.target as HTMLElement;
     if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) return;
+    if (e.key === "F9") { e.preventDefault(); this.toggleVG(); return; }
+    if (this.vg?.active) return; // the VG workspace has its own controls
     if (document.querySelector(".modal-layer .backdrop")) return;
     const ed = this.ed, vp = this.vp, c = this.cmds;
     const k = e.key.toLowerCase();

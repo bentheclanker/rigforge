@@ -22,4 +22,24 @@ export interface RigForgeBridge {
   onJobUpdate(cb: (job: JobSnapshot) => void): void;
   onJobResult(cb: (job: JobSnapshot, files: { name: string; data: Uint8Array }[]) => void): void;
   setTitle(title: string): void;
+  vgPickInput(): Promise<string | null>;
+  vgPickRfvg(): Promise<string | null>;
+  vgPickOutput(defaultName: string): Promise<string | null>;
+  vgBuildFile(id: string, input: string, output: string): Promise<VGBuildResult>;
+  vgBuildMesh(id: string, name: string, mesh: { positions: Float32Array; indices: Uint32Array; colors?: Uint8Array }, output: string): Promise<VGBuildResult>;
+  vgOpen(path: string): Promise<{ handle: number; size: number; name: string; path: string; tables: Uint8Array }>;
+  vgRead(handle: number, offset: number, length: number): Promise<Uint8Array>;
+  vgClose(handle: number): Promise<void>;
+  onVgProgress(cb: (id: string, msg: string, fraction: number | null) => void): void;
+}
+
+export interface VGBuildResult {
+  stats: Record<string, number>;
+  prep: Record<string, number>;
+  seconds: number;
+  bytes: number;
+  workers: number;
+  loadSeconds?: number;
+  inputBytes?: number;
+  warnings?: string[];
 }

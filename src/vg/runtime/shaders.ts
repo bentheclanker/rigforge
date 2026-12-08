@@ -218,11 +218,13 @@ fn clusterTest(instId: u32, c: u32, post: bool, fromOccluded: bool) {
   let aw = assetWord(inst.asset);
   let pageBase = geo[aw + 6u];
   let cw = clusterWord(c);
+  let b = worldSphere(inst, geoSphere(cw));
   if (!fromOccluded) {
     atomicAdd(&counters[CTR_clustersTested], 1u);
     let own = pageBase + geo[cw + 14u];
     let childLocal = geo[cw + 15u];
     let child = select(pageBase + childLocal, NONE, childLocal == NONE);
+    let inFrustum = frustumVisible(b);
     var renderLod = true;
     if (flag(16u)) {
       let cam = F.cullCamPos.xyz;
@@ -230,7 +232,8 @@ fn clusterTest(instId: u32, c: u32, post: bool, fromOccluded: bool) {
       let canRefine = child != NONE && resident(child);
       let parentOk = projErr(worldSphere(inst, geoSphere(cw + 9u)), geoF(cw + 13u), inst.scale, cam) > F.params.y;
       renderLod = resident(own) && (!refine || !canRefine) && parentOk;
-      if (refine && child != NONE && !canRefine && resident(own) && parentOk) {
+      // streaming feedback: only for clusters in view (off-screen detail is not worth the budget)
+      if (inFrustum && refine && child != NONE && !canRefine && resident(own) && parentOk) {
         let prev = atomicMax(&pageState[F.geoLayout.w + child], F.flags.y + 1u);
         if (prev != F.flags.y + 1u) {
           let r = atomicAdd(&counters[CTR_requests], 1u);
@@ -242,10 +245,10 @@ fn clusterTest(instId: u32, c: u32, post: bool, fromOccluded: bool) {
       renderLod = resident(own) && geo[cw + 19u] == 0u;
     }
     if (!renderLod) { atomicAdd(&counters[CTR_clustersLodRejected], 1u); return; }
+    if (!inFrustum) { atomicAdd(&counters[CTR_clustersFrustumCulled], 1u); return; }
+    // LRU: pages of in-view clusters of the cut (occluded ones too, to avoid thrashing) are "used"
     atomicMax(&pageState[own], F.flags.y + 1u);
   }
-  let b = worldSphere(inst, geoSphere(cw));
-  if (!frustumVisible(b)) { atomicAdd(&counters[CTR_clustersFrustumCulled], 1u); return; }
   if (occluded(b, post)) {
     if (post) { atomicAdd(&counters[CTR_clustersOccluded], 1u); }
     else { pushItem(CTR_occClusters, F.workC.y, F.workC.z, vec2u(instId, c)); }

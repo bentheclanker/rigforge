@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export async function runAutomation(steps, { width = 1600, height = 950 } = {}) {
+export async function runAutomation(steps, { width = 1600, height = 950, timeoutMs = 240000 } = {}) {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), "rigforge-auto-"));
   const autoFile = path.join(userData, "automation.json");
   fs.writeFileSync(autoFile, JSON.stringify(steps));
@@ -24,7 +24,7 @@ export async function runAutomation(steps, { width = 1600, height = 950 } = {}) 
     let stdout = "", stderr = "";
     p.stdout.on("data", (d) => (stdout += d));
     p.stderr.on("data", (d) => (stderr += d));
-    const t = setTimeout(() => p.kill("SIGKILL"), 240000);
+    const t = setTimeout(() => p.kill("SIGKILL"), timeoutMs);
     p.on("close", (status) => {
       clearTimeout(t);
       resolve({ status, stdout, stderr });
