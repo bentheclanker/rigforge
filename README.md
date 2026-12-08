@@ -1,13 +1,13 @@
 # RigForge
 
 A Blender-style desktop editor for **cleaning up, rigging and animating 3D characters**, whether you modelled them by hand or generated them with AI.
-Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
+Windows x64 (Electron + three.js). Version **0.3.1**: unsigned testing build.
 
 ![Rigged mannequin mid-walk](screenshots/01-rigged-walk-pose-mode.png)
 
 ## What it does
 
-| Area | v0.3.0 |
+| Area | v0.3.1 |
 |---|---|
 | **UI** | Blender-like layout: menu bar, mode switcher, tool shelf, 3D viewport with navigation gizmo, outliner, properties tabs, timeline and status bar. Blender hotkeys (see below). |
 | **Import** | GLB, glTF, FBX, OBJ, STL. Skeletons, skin weights and animation clips come in from GLB/glTF/FBX. Meshes over a triangle threshold (default 200,000) prompt to decimate. |
@@ -19,6 +19,7 @@ Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
 | **Weight painting** | Add, subtract, draw and smooth brushes with radius and strength (F / Shift+F). Auto-normalize. Ctrl+click a bone to pick its group. Blue-to-red heat display. |
 | **Animation** | Pose mode, keyframes (I / Alt+I) and a timeline with scrubbing, playback, keyframe jumps, **drag-to-move keyframes** and **copy/paste keys**. Offline **walk, run and idle presets**, generated procedurally and retargeted to your rig's proportions (no Mixamo assets bundled). Multiple clips per rig. |
 | **Generate from prompt / reference sheet (new in 0.3.0)** | Drop a multi-view reference sheet (auto-split into labelled views you can adjust), several view images, or a JSON/text prompt file onto the viewport. Generate with **Meshy, Tripo, Rodin or a free local GPU server (TRELLIS / Hunyuan3D-2)**, see the cost first, then auto clean-up, rig and build virtual geometry. Everything is saved to a searchable library. See [Generate](#generate-from-prompt--reference-sheet). |
+| **My Meshy models (new in 0.3.1)** | AI tab → *📂 My Meshy models…*: browse the models you already generated through the Meshy API (thumbnails, prompt, type, date, status), filter, search, load more, and import (GLB → FBX → OBJ) with the same clean-up / rig / .rfvg post-steps. Models made on the meshy.ai website aren't exposed by Meshy's API; download those and use Ctrl+I. See [My Meshy models](#my-meshy-models-import-models-you-already-generated). |
 | **AI providers** | **Meshy**: text-to-3D, image-to-3D, multi-image-to-3D (meshy-7.5, 7.1, 6, 6-lite), auto-rig, and animation library. **Tripo** v3, **Rodin** (Hyper3D) v2 and **Local GPU**: text, image and multi-view to 3D. A **custom endpoint** provider can be templated to any async HTTP 3D API. Providers sit behind a pluggable `AIProvider` interface (`electron/ai/provider.ts`). Each provider's base URL is editable. Results are imported automatically. |
 | **API keys** | Entered in Settings and encrypted with Electron `safeStorage` (Windows DPAPI) in `%APPDATA%/RigForge/keys.json`. Only the last 4 characters are ever shown. Keys stay in the main process and are never hard-coded or logged. |
 | **Virtual geometry (new in 0.2.0)** | Nanite-style virtualized geometry for huge scans, AI meshes and thousands of instances: offline cluster-DAG builder, paged `.rfvg` files, a WebGPU renderer with GPU culling, per-cluster LOD, a software rasterizer and streaming. See [Virtual geometry](#virtual-geometry). |
@@ -218,6 +219,22 @@ No test makes a live or paid API call.
 - `tests/library.test.ts` (5): library save/search/duplicate/delete/results and path-traversal rejection.
 - `tests/trellis-adapter.test.ts` (3): runs `trellis_server.py --mock` and drives it with the local provider.
 - `npm run smoke:gen` (25 checks): the real app under Xvfb with real mouse input. It drops a prompt file and a sheet on the viewport, checks the split, resizes a crop by dragging a corner, adds and deletes a view, relabels, toggles a post-step, compares the estimates, saves to the library, confirms the cost, and generates against a mock Meshy server. It then checks the clean-up, the humanoid rig, the `.rfvg` and the library result, and runs library search, duplicate, delete and re-open. Screenshots go to `screenshots/gen/`.
+
+## My Meshy models (import models you already generated)
+
+**AI tab → 📂 My Meshy models…** (also **Generate menu → My Meshy models (import)…**) opens a grid of the models on your Meshy account, fetched with your saved Meshy API key. Use it to bring a model you generated earlier into RigForge without downloading it by hand.
+
+> **Website-made models are not listed.** Meshy's API only lists tasks created *through the API*: from RigForge, another app that uses the Meshy API, or Meshy's API Playground. Meshy says "API-generated assets don't appear in the Meshy Workspace — the API and the Workspace have separate asset lifecycles", and the reverse holds too: the list endpoints don't return Workspace models. For a model you made on meshy.ai, download it there (GLB or FBX) and import it with **Ctrl+I**. The browser shows this hint at the top.
+
+- **Each card** shows the thumbnail, prompt/name, task type (Text → 3D, Image → 3D, Multi-image → 3D, Remesh, Retexture, Rigging, Animation), creation date, status (done / in progress / failed), the available formats (GLB, FBX, OBJ…) and when the files expire.
+- **Filter** by type, **search** the loaded pages by prompt, type, id or status, **Load more** or scroll down for the next page (infinite scroll), and **↻ Refresh** to reload from the newest.
+- **Import** downloads the model and imports it. Pick the format: *Best* (GLB, then FBX, then OBJ), or GLB, FBX or OBJ. Before downloading, RigForge re-fetches the task so it uses a fresh signed link. Meshy deletes API tasks after your plan's retention period (Pro/Premium/Ultra 3 days, Studio 14 days; Enterprise keeps them). If the files are gone, you get a message saying so.
+- **After import** uses the same presets and post-step toggles as Generate: clean up, rig (none / RigForge humanoid fit / Meshy auto-rig) and build virtual geometry (.rfvg). The imported model is also saved to the prompt library (tagged `meshy-import`). Rigging and animation results skip the rig step because they already have a skeleton.
+- **Use as rig task** (on rigging results) sets that rig as the AI tab's rig for Meshy animation.
+
+How it works: the list uses Meshy's unified `GET /openapi/v2/tasks?type=&page_num=&page_size=&sort_by=-created_at`. If that route isn't available, it falls back to the older per-type list endpoints (`/openapi/v1/image-to-3d`, `/openapi/v1/multi-image-to-3d`, `/openapi/v2/text-to-3d`, …), which stop working on 15 Mar 2027. A single task is re-fetched with `GET /openapi/v2/tasks/{id}`. All calls, including thumbnails, run in the main process. The renderer's content-security policy blocks remote requests, so thumbnails arrive as data URIs, and only from meshy.ai hosts or your configured Meshy base URL. The API key never reaches the UI.
+
+Tests (no live API calls): `tests/meshy-library.test.ts` (13) uses real local HTTP mocks of the v2 and v1 list, get and file endpoints: normalisation of v2/v1/rig/animation tasks, format preference, paging parameters, the v1 fallback, auth errors, fresh-URL re-fetch, retention errors, unfinished tasks and thumbnail host checks. `npm run smoke:meshy` (17 checks) runs the real app under Xvfb against a mock Meshy server. It opens the browser from the AI tab and checks the hint, thumbnails, infinite scroll and Load more across 3 pages, the type filter, search, "Use as rig task", Refresh, Import with clean-up and humanoid rig post-steps plus the library entry, and the retention error on an expired model. Screenshots are in `screenshots/meshy/`.
 
 ## Virtual geometry
 
@@ -450,6 +467,7 @@ tests/           unit tests;  scripts/ smoke test, screenshots, build helpers
 
 ## Known limitations (editor)
 
+- My Meshy models: only API-created Meshy tasks are listed, not models made on the meshy.ai website (see above). It is tested against mock servers only, not with a real Meshy key.
 - The Meshy, Tripo, Rodin and local clients are tested against mock HTTP servers (unit tests plus the end-to-end smoke tests). None has been run against the live paid APIs with a real key yet, so field names follow the providers' docs as of 8 Dec 2026.
 - Generate: sheet splitting needs visible gutters between panels; views that touch or overlap come out as one box (adjust by hand). Cost estimates are from published price lists, not a live quote. The humanoid-fit post-step guesses markers automatically; check them on unusual body shapes (Rig tab → Add humanoid rig to redo). Rodin's Gen-2.5 tiers above Low/Extreme-Low need a Business plan. The local TRELLIS adapter has been run in `--mock` mode only (no GPU on the build machine).
 - Windows behaviour has been checked by building the installer, not by running it on real Windows hardware. Development and testing ran on Linux under Xvfb with software WebGL.
