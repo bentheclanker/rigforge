@@ -31,7 +31,7 @@ export const SHORTCUTS: [string, string][] = [
   ["Shift+A", "Add menu"], ["Shift+D", "Duplicate"], ["H / Alt+H", "Hide / unhide"], ["Ctrl+P", "Bind with automatic weights"],
   ["I / Alt+I", "Insert / delete keyframe"], ["Alt+R / Alt+G", "Clear pose rotation / location"], ["Space", "Play / pause"],
   ["← / → / ↑ / ↓", "Frame / keyframe step"], ["F / Shift+F (Weight Paint)", "Brush radius / strength"], ["Ctrl+click bone (Weight Paint)", "Paint that bone's group"],
-  ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"], ["Ctrl+N / O / S / Shift+S", "New / open / save / save as"], ["Ctrl+I / Ctrl+E", "Import / export GLB"], ["Ctrl+G", "Generate from prompt / reference sheet"], ["Ctrl+,", "Settings"],
+  ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"], ["Ctrl+N / O / S / Shift+S", "New / open / save / save as"], ["Ctrl+I / Ctrl+E", "Import / export GLB"], ["Ctrl+G", "Generate from prompt / reference sheet"], [",", "Global / Local orientation"], ["Shift+X", "X-axis mirror (bones / pose)"], ["Shift+Tab", "Snap joints into mesh (also while dragging)"], ["Alt+C", "Centre joints in mesh"], ["X / Y / Z twice (G/R/S)", "Lock to the other orientation (global ↔ local)"], ["Ctrl+,", "Settings"],
 ];
 
 export class App {
@@ -221,6 +221,14 @@ export class App {
         { separator: true, label: "" },
         { label: "Pose mode", shortcut: "Ctrl+Tab", action: () => ed().setMode("pose") },
         { label: "Weight Paint mode", action: () => ed().setMode("weight") },
+        { separator: true, label: "" },
+        { label: "Select whole skeleton (move/rotate/scale it)", action: () => this.selectWholeSkeleton(), disabled: !ed().activeArmature && !ed().objects.some((o) => o.kind === "armature") },
+        { label: "Centre joints in mesh", shortcut: "Alt+C", action: () => ed().centreJointsInMesh(), disabled: !ed().activeArmature },
+        { label: "Re-weight affected bones", action: () => ed().reweightBones(), disabled: !ed().activeArmature || !ed().lastEditedBones.size },
+        { separator: true, label: "" },
+        { label: `${ed().xMirror ? "✓ " : ""}X-axis mirror`, shortcut: "Shift+X", action: () => ed().setSkeletonOption("xMirror", !ed().xMirror) },
+        { label: `${ed().snapToVolume ? "✓ " : ""}Snap joints into mesh`, shortcut: "Shift+Tab", action: () => ed().setSkeletonOption("snapToVolume", !ed().snapToVolume) },
+        { label: `Orientation: ${ed().transformSpace === "local" ? "Local" : "Global"} (toggle)`, shortcut: ",", action: () => ed().setTransformSpace(ed().transformSpace === "local" ? "global" : "local") },
       ],
       Animation: () => [
         { label: "Add Walk preset", action: () => ed().addPresetClip("walk") },
@@ -294,6 +302,11 @@ export class App {
     if (ed.fitting) this.header.appendChild(h("span.header-info.accent", null, "Fitting humanoid rig: place the markers, then Rig tab → Fit"));
     this.header.appendChild(this.hint);
     this.header.appendChild(h("span.flex"));
+    // Transform orientation + skeleton editing toggles.
+    this.header.appendChild(h("div.seg.skel-opts", null,
+      h("button", { class: ed.transformSpace === "local" ? "active" : "", "data-opt": "space", title: "Transform orientation for the gizmo and X/Y/Z locks (,)", onclick: () => ed.setTransformSpace(ed.transformSpace === "local" ? "global" : "local") }, ed.transformSpace === "local" ? "⟲ Local" : "⊕ Global"),
+      h("button", { class: ed.xMirror ? "active" : "", "data-opt": "mirror", title: "X-axis mirror: bone edits and poses also apply to the .L/.R (Left/Right) counterpart (Shift+X)", onclick: () => ed.setSkeletonOption("xMirror", !ed.xMirror) }, "⇋ X-Mirror"),
+      h("button", { class: ed.snapToVolume ? "active" : "", "data-opt": "snap", title: "Snap dragged joints to the middle of the mesh along the view (Shift+Tab, works while dragging)", onclick: () => ed.setSkeletonOption("snapToVolume", !ed.snapToVolume) }, "◎ Snap in mesh")));
     this.header.appendChild(h("button.vg-toggle", { class: this.vg?.active ? "active" : "", title: "Virtual Geometry workspace (F9): Nanite-style clustered LOD, GPU culling, streaming", onclick: () => this.toggleVG() }, "▦ Virtual Geometry"));
     this.header.appendChild(h("button.icon-btn", { title: "Undo (Ctrl+Z)", onclick: () => this.cmds.undo() }, "↶"));
     this.header.appendChild(h("button.icon-btn", { title: "Redo (Ctrl+Shift+Z)", onclick: () => this.cmds.redo() }, "↷"));
@@ -358,6 +371,22 @@ export class App {
     return !!document.activeElement && this.timeline.el.contains(document.activeElement);
   }
 
+  /** Selects the active (or first) armature so G/R/S and the gizmo move the whole skeleton: the object in
+   * Object/Pose mode, or every joint (rest pose, bound meshes stay put) in Edit mode. */
+  selectWholeSkeleton() {
+    const ed = this.ed;
+    const arm = ed.activeArmature || (ed.objects.find((o) => o.kind === "armature") as any);
+    if (!arm) return ed.status("No armature in the scene.", "warn");
+    if (ed.mode === "edit" && ed.active === arm) {
+      ed.selectAll(true);
+    } else {
+      if (ed.mode !== "object") ed.setMode("object");
+      ed.selectOnly(arm.id);
+    }
+    if (ed.tool === "select") ed.setTool("move");
+    ed.status(ed.mode === "edit" ? "Whole skeleton selected (rest pose): G/R/S or the gizmo; bound meshes stay put." : "Skeleton selected: G/R/S or the gizmo moves it with its bound meshes.", "info");
+  }
+
   async toggleVG(on?: boolean) {
     const next = on ?? !this.vg.active;
     if (next === this.vg.active) return;
@@ -379,6 +408,12 @@ export class App {
       e.stopPropagation();
     };
 
+    if (k === "tab" && e.shiftKey && !ctrl) {
+      done();
+      ed.setSkeletonOption("snapToVolume", !ed.snapToVolume);
+      if (vp.modal) vp.refreshModal();
+      return;
+    }
     if (vp.modal) {
       if (k === "x" || k === "y" || k === "z") { vp.setModalAxis(k); return done(); }
       if (k === "escape") { vp.cancelModal(); return done(); }
@@ -425,6 +460,7 @@ export class App {
 
     if (e.altKey) {
       if (k === "a") return done(), ed.selectAll(false);
+      if (k === "c" && ed.activeArmature) return done(), ed.centreJointsInMesh();
       if (k === "i") return done(), ed.deleteKeyframe();
       if ((k === "r" || k === "g") && ed.mode === "pose") return done(), ed.clearPose(true);
       if (k === "h") {
@@ -436,6 +472,7 @@ export class App {
     }
     if (e.shiftKey) {
       if (k === "a") return done(), c.addMenu(this.mouse.x, this.mouse.y);
+      if (k === "x") return done(), ed.setSkeletonOption("xMirror", !ed.xMirror);
       if (k === "d" && ed.mode === "object") {
         done();
         ed.duplicateSelected();
@@ -448,6 +485,7 @@ export class App {
       if (e.key === "ArrowLeft") return done(), (ed.playing = false), ed.setTime(0);
       return;
     }
+    if (e.key === ",") return done(), ed.setTransformSpace(ed.transformSpace === "local" ? "global" : "local");
     if (e.key === " ") return done(), c.togglePlay();
     if (e.key === "ArrowLeft") return done(), c.stepFrame(-1);
     if (e.key === "ArrowRight") return done(), c.stepFrame(1);

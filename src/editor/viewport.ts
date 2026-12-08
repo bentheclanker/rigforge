@@ -10,6 +10,7 @@ import { EditMeshOverlay, BoneOverlay, MarkerOverlay, BonePick, editMaterial, we
 import { edgeKey } from "../core/polymesh";
 import { regionNormal } from "../core/meshops";
 import { HumanoidMarkers } from "../rig/humanoid";
+import { mirrorMatrixX, mirrorDelta, centreAlong } from "../rig/skeleton-tools";
 
 type TKind = "translate" | "rotate" | "scale";
 
@@ -19,6 +20,8 @@ interface TransformTarget {
   apply(delta: THREE.Matrix4): void;
   cancel(): void;
   commit(): void;
+  /** World orientation for the Local transform space (gizmo and X/Y/Z axis locks). */
+  orientation?: THREE.Quaternion;
 }
 
 interface Modal {
@@ -251,7 +254,10 @@ export class Viewport {
     }
     t.cancel();
     this.gizmoProxy.position.copy(t.pivot);
-    this.gizmoProxy.quaternion.identity();
+    const local = this.ed.transformSpace === "local" && !!t.orientation;
+    if (local) this.gizmoProxy.quaternion.copy(t.orientation!);
+    else this.gizmoProxy.quaternion.identity();
+    this.gizmo.setSpace(local ? "local" : "world");
     this.gizmoProxy.scale.set(1, 1, 1);
     this.gizmoProxy.updateMatrixWorld(true);
     this.gizmo.setMode(this.ed.tool === "move" ? "translate" : this.ed.tool === "rotate" ? "rotate" : "scale");
@@ -328,9 +334,11 @@ export class Viewport {
       local.decompose(o.position, o.quaternion, o.scale);
       o.updateMatrixWorld(true);
     };
+    const act = this.ed.active && objs.includes(this.ed.active) ? this.ed.active : objs[0];
     return {
       label: "Transform",
       pivot,
+      orientation: act.object.getWorldQuaternion(new THREE.Quaternion()),
       apply: (d) => objs.forEach((_, i) => set(i, d.clone().multiply(starts[i]))),
       cancel: () => objs.forEach((_, i) => set(i, starts[i])),
       commit: () => {
@@ -394,11 +402,21 @@ export class Viewport {
     }
     // Selected joints, plus coincident joints (a parent's tail and its child's head move together).
     const selH = new Set<THREE.Bone>(), selT = new Set<THREE.Bone>();
-    for (const j of this.ed.selJoints) {
+    const primary = new Set<string>(this.ed.selJoints);
+    for (const j of this.ed.withMirroredJoints(arm, primary)) {
       const b = arm.boneByName(j.slice(0, -2));
       if (!b) continue;
       (j.endsWith(":h") ? selH : selT).add(b);
     }
+    // X-mirror: counterpart joints get the mirrored delta.
+    const M = mirrorMatrixX(arm.object.matrixWorld);
+    const isMirror = (b: THREE.Bone, end: "h" | "t") => this.ed.xMirror && !primary.has(`${b.name}:${end}`) && ![...primary].some((k) => {
+      // A coincident joint of a primary joint is primary too.
+      const pb = arm.boneByName(k.slice(0, -2));
+      if (!pb) return false;
+      const pp = k.endsWith(":h") ? heads.get(pb)! : tails.get(pb)!;
+      return (end === "h" ? heads.get(b)! : tails.get(b)!).distanceTo(pp) < 1e-4 * Math.max(1, arm.height());
+    });
     const eps = 1e-4 * Math.max(1, arm.height());
     for (const b of arm.bones) {
       const p = b.parent as THREE.Bone;
@@ -407,15 +425,26 @@ export class Viewport {
         if (selH.has(b) && heads.get(b)!.distanceTo(tails.get(p)!) < eps) selT.add(p);
       }
     }
-    const moving = [...[...selH].map((b) => heads.get(b)!), ...[...selT].map((b) => tails.get(b)!)];
+    const mirH = new Set([...selH].filter((b) => isMirror(b, "h"))), mirT = new Set([...selT].filter((b) => isMirror(b, "t")));
+    const moving = [...[...selH].filter((b) => !mirH.has(b)).map((b) => heads.get(b)!), ...[...selT].filter((b) => !mirT.has(b)).map((b) => tails.get(b)!)];
     if (!moving.length) return null;
     const pivot = moving.reduce((a, p) => a.add(p.clone()), new THREE.Vector3()).multiplyScalar(1 / moving.length);
+    // Snap into the mesh: centre moved joints along the view direction (entry/exit midpoint).
+    let tris: Float32Array | null | undefined;
+    const viewDir = this.camera.getWorldDirection(new THREE.Vector3());
+    const snap = (p: THREE.Vector3) => {
+      if (!this.ed.snapToVolume) return p;
+      if (tris === undefined) tris = this.ed.volumeTriangles(arm);
+      return (tris && centreAlong(tris, p, viewDir)) || p;
+    };
+    const ref = this.ed.activeBone ? arm.boneByName(this.ed.activeBone) : [...selH, ...selT][0];
     const apply = (d: THREE.Matrix4 | null) => {
+      const dm = d ? mirrorDelta(d, M) : null;
       for (const b of arm.bones) {
-        const head = heads.get(b)!.clone();
-        const tail = tails.get(b)!.clone();
-        if (d && selH.has(b)) head.applyMatrix4(d);
-        if (d && selT.has(b)) tail.applyMatrix4(d);
+        let head = heads.get(b)!.clone();
+        let tail = tails.get(b)!.clone();
+        if (d && selH.has(b)) head = snap(head.applyMatrix4(mirH.has(b) ? dm! : d));
+        if (d && selT.has(b)) tail = snap(tail.applyMatrix4(mirT.has(b) ? dm! : d));
         const parent = b.parent!;
         parent.updateMatrixWorld(true);
         b.position.copy(parent.worldToLocal(head));
@@ -426,9 +455,11 @@ export class Viewport {
     return {
       label: "Edit bones",
       pivot,
+      orientation: ref ? ref.getWorldQuaternion(new THREE.Quaternion()) : undefined,
       apply: (d) => apply(d),
       cancel: () => apply(null),
       commit: () => {
+        for (const b of [...selH, ...selT]) this.ed.lastEditedBones.add(b.name);
         arm.storeRest();
         this.ed.refreshBoundMeshes(arm);
       },
@@ -447,14 +478,21 @@ export class Viewport {
     });
     if (!top.length) return null;
     arm.object.updateMatrixWorld(true);
-    const starts = top.map((b) => ({ b, world: b.matrixWorld.clone(), p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() }));
+    // X-mirror: the counterpart of each moved bone gets the mirrored world delta.
+    const mirrored = this.ed.xMirror ? top.map((b) => this.ed.mirrorBone(arm, b.name)).filter((m): m is THREE.Bone => !!m && !top.includes(m) && !sel.includes(m)) : [];
+    const M = mirrorMatrixX(arm.object.matrixWorld);
+    const all = [...top.map((b) => ({ b, mir: false })), ...mirrored.map((b) => ({ b, mir: true }))];
+    const starts = all.map(({ b, mir }) => ({ b, mir, world: b.matrixWorld.clone(), p: b.position.clone(), q: b.quaternion.clone(), s: b.scale.clone() }));
     const pivot = top.reduce((a, b) => a.add(b.getWorldPosition(new THREE.Vector3())), new THREE.Vector3()).multiplyScalar(1 / top.length);
+    const act = (this.ed.activeBone && arm.boneByName(this.ed.activeBone)) || top[0];
     return {
       label: "Pose bones",
       pivot,
+      orientation: act.getWorldQuaternion(new THREE.Quaternion()),
       apply: (d) => {
+        const dm = mirrorDelta(d, M);
         for (const s of starts) {
-          const nw = d.clone().multiply(s.world);
+          const nw = (s.mir ? dm : d).clone().multiply(s.world);
           const local = new THREE.Matrix4().copy(s.b.parent!.matrixWorld).invert().multiply(nw);
           local.decompose(s.b.position, s.b.quaternion, s.b.scale);
           s.b.updateMatrixWorld(true);
@@ -518,6 +556,11 @@ export class Viewport {
     const v = p.clone().project(this.camera);
     const r = this.renderer.domElement.getBoundingClientRect();
     return new THREE.Vector2((v.x * 0.5 + 0.5) * r.width, (-v.y * 0.5 + 0.5) * r.height);
+  }
+
+  /** Re-applies the running G/R/S (e.g. after toggling snapping mid-drag). */
+  refreshModal() {
+    this.updateModal();
   }
 
   private updateModal() {
@@ -604,16 +647,23 @@ export class Viewport {
     this.afterTransformCommit();
   }
 
+  /** X/Y/Z during G/R/S: first press locks to the axis in the current transform space, a second press
+   * switches to the other space (global ↔ local, when the target has an orientation), a third clears it. */
   setModalAxis(name: "x" | "y" | "z") {
     const m = this.modal;
     if (!m) return;
-    if (m.axisName === name) {
-      m.axis = m.fixedAxis ? m.fixedAxis.clone() : null;
-      m.axisName = m.fixedAxis ? "normal" : "";
-    } else {
-      m.axis = AXES[name].clone();
-      m.axisName = name;
-    }
+    const q = m.target.orientation;
+    const localFirst = this.ed.transformSpace === "local" && !!q;
+    const first = localFirst ? `local ${name}` : name;
+    const second = q ? (localFirst ? `global ${name}` : `local ${name}`) : null;
+    const clear = () => { m.axis = m.fixedAxis ? m.fixedAxis.clone() : null; m.axisName = m.fixedAxis ? "normal" : ""; };
+    const set = (label: string) => {
+      m.axisName = label;
+      m.axis = label.startsWith("local") ? AXES[name].clone().applyQuaternion(q!) : AXES[name].clone();
+    };
+    if (m.axisName === first) second ? set(second) : clear();
+    else if (m.axisName === second) clear();
+    else set(first);
     this.hintModal();
     this.updateModal();
   }

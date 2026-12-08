@@ -13,6 +13,7 @@ import { computeAutoWeights, AutoWeightInput, AutoWeightResult } from "../rig/au
 import { ClipData, KeyClipboard, applyClipAt, cloneClip, copyKeys, deleteKeysAt, insertKey, moveKeys, newClip, pasteKeys } from "../rig/anim";
 import { bakePreset } from "../rig/presets";
 import { makeMannequin } from "../rig/mannequin";
+import { mirrorBoneName, trianglesFrom, centreJoint } from "../rig/skeleton-tools";
 
 export type Mode = "object" | "edit" | "pose" | "weight";
 export type SelectMode = "vert" | "edge" | "face";
@@ -66,6 +67,13 @@ export class Editor {
   selJoints = new Set<string>(); // `${bone}:h` | `${bone}:t` (armature edit)
   selBones = new Set<string>();  // pose mode / armature edit
   activeBone: string | null = null;
+
+  /** Skeleton editing options (header toggles). */
+  xMirror = false;
+  transformSpace: "global" | "local" = "global";
+  snapToVolume = false;
+  /** Bones whose rest pose changed in the last armature edit (for "Re-weight affected bones"). */
+  lastEditedBones = new Set<string>();
 
   activeGroup: string | null = null;
   brush = { mode: "add" as BrushMode, radius: 60, strength: 0.35, weight: 1, autoNormalize: true };
@@ -955,6 +963,150 @@ export class Editor {
   }
 
   /** Rebuilds skinning of meshes bound to `arm` (after bones were added/removed/edited). */
+  // ---------- skeleton editing tools ----------
+
+  setSkeletonOption(k: "xMirror" | "snapToVolume", v: boolean) {
+    this[k] = v;
+    this.status(`${k === "xMirror" ? "X-axis mirror" : "Snap joints into mesh"} ${v ? "on" : "off"}`, "info");
+    this.events.emit("tool", undefined);
+  }
+  setTransformSpace(s: "global" | "local") {
+    this.transformSpace = s;
+    this.status(`Transform orientation: ${s === "local" ? "Local" : "Global"}`, "info");
+    this.events.emit("tool", undefined);
+  }
+
+  /** The bone's mirrored counterpart (by name), if it exists in the armature. */
+  mirrorBone(arm: ArmatureObject, name: string): THREE.Bone | null {
+    const n = mirrorBoneName(name);
+    return (n && arm.boneByName(n)) || null;
+  }
+
+  /** Joint keys plus their X-mirror counterparts (when the toggle is on). */
+  withMirroredJoints(arm: ArmatureObject, keys: Iterable<string>): Set<string> {
+    const out = new Set(keys);
+    if (!this.xMirror) return out;
+    for (const k of [...out]) {
+      const b = this.mirrorBone(arm, k.slice(0, -2));
+      if (b) out.add(`${b.name}${k.slice(-2)}`);
+    }
+    return out;
+  }
+
+  /** Meshes bound to the armature (or all meshes if none are bound). */
+  skinMeshes(arm: ArmatureObject): MeshObject[] {
+    const meshes = this.objects.filter((o): o is MeshObject => o.kind === "mesh");
+    const bound = meshes.filter((m) => m.armature === arm);
+    return bound.length ? bound : meshes.filter((m) => m.object.visible);
+  }
+
+  /** World-space rest triangles of the meshes around the skeleton (for joint snapping). */
+  volumeTriangles(arm: ArmatureObject): Float32Array | null {
+    const parts = this.skinMeshes(arm).map((m) => trianglesFrom(m.worldPositions(), m.poly.faces.map((f) => f.v)));
+    const n = parts.reduce((a, p) => a + p.length, 0);
+    if (!n) return null;
+    const out = new Float32Array(n);
+    let o = 0;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  }
+
+  /** Sets world-space rest heads/tails for every bone (missing entries keep their current position). */
+  setJointPositions(arm: ArmatureObject, heads: Map<THREE.Bone, THREE.Vector3>, tails: Map<THREE.Bone, THREE.Vector3>) {
+    const cur = new Map(arm.bones.map((b) => [b, arm.headTail(b, new THREE.Vector3(), new THREE.Vector3())] as const));
+    for (const b of arm.bones) {
+      const head = heads.get(b) || cur.get(b)!.head;
+      const tail = tails.get(b) || cur.get(b)!.tail;
+      const parent = b.parent!;
+      parent.updateMatrixWorld(true);
+      b.position.copy(parent.worldToLocal(head.clone()));
+      b.updateMatrixWorld(true);
+      b.userData.tail = b.worldToLocal(tail.clone()).toArray();
+    }
+  }
+
+  /**
+   * "Centre joints in mesh": moves the selected joints (all joints when none are selected) to the middle of
+   * the mesh cross-section perpendicular to their bone. Works on the rest pose; bound meshes stay put.
+   */
+  centreJointsInMesh(arm: ArmatureObject = this.activeArmature!): number {
+    if (!arm) { this.status("Select an armature first.", "warn"); return 0; }
+    const pose = arm.savePose();
+    arm.toRest();
+    const tris = this.volumeTriangles(arm);
+    if (!tris) { arm.loadPose(pose); this.status("No mesh to centre the joints in.", "warn"); return 0; }
+    const keys = this.mode === "edit" && this.selJoints.size ? this.withMirroredJoints(arm, this.selJoints) : new Set(arm.bones.flatMap((b) => [`${b.name}:h`, `${b.name}:t`]));
+    const ht = new Map(arm.bones.map((b) => [b, arm.headTail(b, new THREE.Vector3(), new THREE.Vector3())] as const));
+    const heads = new Map<THREE.Bone, THREE.Vector3>(), tails = new Map<THREE.Bone, THREE.Vector3>();
+    let moved = 0;
+    this.history.run("Centre joints in mesh", () => {
+      for (const b of arm.bones) {
+        const { head, tail } = ht.get(b)!;
+        const dir = tail.clone().sub(head);
+        const kids = b.children.filter((c) => (c as THREE.Bone).isBone) as THREE.Bone[];
+        if (keys.has(`${b.name}:h`)) {
+          const q = centreJoint(tris, head, dir);
+          if (q.distanceTo(head) > 1e-6) moved++;
+          heads.set(b, q);
+          // The parent's tail usually sits on this head: keep them together.
+          const p = b.parent as THREE.Bone;
+          if (p?.isBone && ht.get(p)!.tail.distanceTo(head) < 1e-4) tails.set(p, q.clone());
+        }
+        if (keys.has(`${b.name}:t`) && !tails.has(b)) {
+          const q = centreJoint(tris, tail, dir);
+          if (q.distanceTo(tail) > 1e-6) moved++;
+          tails.set(b, q);
+          for (const c of kids) if (ht.get(c)!.head.distanceTo(tail) < 1e-4 && !heads.has(c)) heads.set(c, q.clone());
+        }
+      }
+      this.setJointPositions(arm, heads, tails);
+      arm.storeRest();
+      for (const b of [...heads.keys(), ...tails.keys()]) this.lastEditedBones.add(b.name);
+      this.refreshBoundMeshes(arm);
+    });
+    this.markDirty();
+    this.events.emit("scene", undefined);
+    this.events.emit("selection", undefined);
+    this.status(`Centred ${moved} joint(s) inside the mesh. Bound meshes stay put; use "Re-weight affected bones" if the skin needs it.`, "ok");
+    return moved;
+  }
+
+  /**
+   * Recomputes automatic weights and replaces only the groups of the given bones (default: the bones edited
+   * since the last re-weight), renormalising each vertex. Undoable.
+   */
+  async reweightBones(arm: ArmatureObject = this.activeArmature!, names: Iterable<string> = this.lastEditedBones): Promise<number> {
+    const target = new Set(names);
+    const meshes = arm ? this.objects.filter((o): o is MeshObject => o.kind === "mesh" && o.armature === arm) : [];
+    if (!arm || !meshes.length) { this.status("Bind a mesh to this armature first.", "warn"); return 0; }
+    if (!target.size) { this.status("No edited bones to re-weight. Edit joints first (or select bones).", "warn"); return 0; }
+    this.history.begin();
+    this.events.emit("busy", "Re-weighting affected bones…");
+    try {
+      const pose = arm.savePose();
+      arm.toRest();
+      const h = new THREE.Vector3(), t = new THREE.Vector3();
+      const bones = arm.bones.map((b) => {
+        arm.headTail(b, h, t);
+        return { name: b.name, head: h.toArray() as [number, number, number], tail: t.toArray() as [number, number, number], deform: b.userData.deform !== false };
+      });
+      for (const m of meshes) {
+        const fresh = await this.computeWeights({ positions: m.worldPositions(), faces: m.poly.faces.map((f) => f.v), bones });
+        m.poly.groups = mergeWeights(m.poly.groups as Record<string, ArrayLike<number>>, fresh, target, m.poly.vertexCount);
+        m.rebuild();
+        this.events.emit("geometry", m.id);
+      }
+      arm.loadPose(pose);
+      this.lastEditedBones.clear();
+      this.markDirty();
+      this.status(`Re-weighted ${target.size} bone(s) on ${meshes.length} mesh(es).`, "ok");
+      return target.size;
+    } finally {
+      this.events.emit("busy", null);
+      this.history.commit("Re-weight affected bones");
+    }
+  }
+
   refreshBoundMeshes(arm: ArmatureObject, rebuildGeometry = true) {
     for (const o of this.objects) {
       if (o.kind !== "mesh" || o.armature !== arm) continue;
@@ -1221,4 +1373,31 @@ export class Editor {
   markerEntries() {
     return this.fitting ? MARKER_NAMES.map((k) => [k, this.fitting!.markers[k]] as const) : [];
   }
+}
+
+/**
+ * Replaces the weight groups named in `bones` with fresh values and renormalises each vertex so that the
+ * kept groups are scaled to fill the remaining weight. Pure; exported for tests.
+ */
+export function mergeWeights(old: Record<string, ArrayLike<number>>, fresh: Record<string, ArrayLike<number>>, bones: Set<string>, vertexCount: number): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  const keep = Object.keys(old).filter((k) => !bones.has(k));
+  for (const k of keep) out[k] = Array.from(old[k]);
+  for (const k of bones) out[k] = fresh[k] ? Array.from(fresh[k]) : new Array(vertexCount).fill(0);
+  for (let v = 0; v < vertexCount; v++) {
+    let newSum = 0, keptSum = 0;
+    for (const k of bones) newSum += out[k][v] || 0;
+    for (const k of keep) keptSum += out[k][v] || 0;
+    if (newSum >= 1) {
+      for (const k of bones) out[k][v] = (out[k][v] || 0) / newSum;
+      for (const k of keep) out[k][v] = 0;
+    } else if (keptSum > 0) {
+      const f = (1 - newSum) / keptSum;
+      for (const k of keep) out[k][v] = (out[k][v] || 0) * f;
+    } else if (newSum > 0) {
+      for (const k of bones) out[k][v] = (out[k][v] || 0) / newSum;
+    }
+  }
+  for (const k of Object.keys(out)) if (out[k].every((w) => !w)) delete out[k];
+  return out;
 }
