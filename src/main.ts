@@ -33,4 +33,4 @@ app.ed.textures.decode = decodeTexture;
 app.init().catch((e) => app.ed.status(`Startup problem: ${e?.message || e}`, "error"));
 
 // Hooks for automated screenshots and smoke tests.
-window.__rf = { app, ed: app.ed, vp: app.vp, cmds: app.cmds, props: app.props, ai: app.ai, vg: app.vg, gen: app.generate, meshy: app.meshyBrowser, openLibrary: () => openLibrary(app), THREE };
+window.__rf = { app, ed: app.ed, vp: app.vp, cmds: app.cmds, props: app.props, ai: app.ai, vg: app.vg, gen: app.generate, meshy: app.meshyBrowser, localRig: app.localRig, openLibrary: () => openLibrary(app), THREE };

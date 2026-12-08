@@ -208,15 +208,24 @@ export class LocalRigManager {
 
   /** Runs one rig job on the bridge, streaming progress to the renderer. */
   async rig(req: LocalRigRequest, jobKey: string): Promise<LocalRigResult> {
+    const handle = { cancel: false };
+    this.jobs.set(jobKey, handle);
+    try {
+      return await this.rigInner(req, jobKey, handle);
+    } finally {
+      this.jobs.delete(jobKey);
+    }
+  }
+
+  private async rigInner(req: LocalRigRequest, jobKey: string, handle: { cancel: boolean }): Promise<LocalRigResult> {
     const st = await this.startServer();
+    if (handle.cancel) throw new Error("Canceled");
     const base = `http://127.0.0.1:${st.port}`;
     const body = JSON.stringify({ ...req, positions: Array.from(req.positions as ArrayLike<number>), faces: Array.from(req.faces as ArrayLike<number>) });
     const r = await this.deps.fetch(`${base}/rig`, { method: "POST", headers: { "Content-Type": "application/json" }, body });
     const j: any = await r.json();
     if (!r.ok) throw new Error(j?.error || `HTTP ${r.status}`);
-    const handle = { cancel: false };
-    this.jobs.set(jobKey, handle);
-    try {
+    {
       for (;;) {
         if (handle.cancel) await this.deps.fetch(`${base}/jobs/${j.job}/cancel`, { method: "POST" }).catch(() => null);
         const s: LocalRigJobState & { result?: LocalRigResult } = await (await this.deps.fetch(`${base}/jobs/${j.job}`)).json();
@@ -227,8 +236,6 @@ export class LocalRigManager {
         if (!this.proc) throw new Error(this.server.error || "The rigger server stopped.");
         await sleep(300);
       }
-    } finally {
-      this.jobs.delete(jobKey);
     }
   }
 

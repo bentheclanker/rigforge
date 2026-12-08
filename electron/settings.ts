@@ -12,6 +12,8 @@ export interface AppSettings {
   genPresets: Record<string, { cleanup: boolean; rig: "none" | "humanoid" | "meshy"; virtualGeometry: boolean }>;
   genLastPreset: string;
   genProvider: string;
+  /** Local AI rigger choices (Rig tab). */
+  localRig: { weights: "ai" | "heat"; model: "unirig" | "skintokens"; mixamo: boolean; fingers: boolean };
 }
 
 export const defaultSettings: AppSettings = {
@@ -23,6 +25,7 @@ export const defaultSettings: AppSettings = {
   genPresets: {},
   genLastPreset: "character",
   genProvider: "meshy",
+  localRig: { weights: "ai", model: "unirig", mixamo: true, fingers: true },
 };
 
 export class SettingsStore {

@@ -173,6 +173,11 @@ const v3 = (a: ArrayLike<number>) => new THREE.Vector3(a[0], a[1], a[2]);
 
 /** Converts the bridge result into BoneDefs in world space (parents first, unique names, non-zero lengths). */
 export function resultToBoneDefs(res: LocalRigResult, align: Alignment): BoneDef[] {
+  return resultToBones(res, align).defs;
+}
+
+/** Like resultToBoneDefs, plus the bone name for each joint index (for mapping skin indices). */
+export function resultToBones(res: LocalRigResult, align: Alignment): { defs: BoneDef[]; jointNames: string[] } {
   const n = res.joints.length;
   if (!n) throw new Error("The model returned no joints.");
   const used = new Set<string>();
@@ -200,7 +205,7 @@ export function resultToBoneDefs(res: LocalRigResult, align: Alignment): BoneDef
   let size = 0;
   for (const h of heads) size = Math.max(size, h.length());
   const minLen = Math.max(1e-4, align.scale * 0.002, size * 0.002);
-  return order.map((i) => {
+  const defs = order.map((i) => {
     const j = res.joints[i];
     const head = heads[i];
     let tail = v3(align.apply(j.tail));
@@ -211,6 +216,7 @@ export function resultToBoneDefs(res: LocalRigResult, align: Alignment): BoneDef
     }
     return { name: names[i], parent: j.parent === null ? null : names[j.parent], head, tail, deform: true };
   });
+  return { defs, jointNames: names };
 }
 
 // ---------------------------------------------------------------- weights

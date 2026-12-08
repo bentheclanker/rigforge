@@ -5,6 +5,7 @@ import { Commands } from "./commands";
 import { PropertiesPanel } from "./properties";
 import { Timeline } from "./timeline";
 import { AIPanel } from "./ai";
+import { LocalRigPanel } from "./local-rig";
 import { openSettings } from "./settings";
 import { h, clear } from "./dom";
 import { VGWorkspace } from "./vg";
@@ -42,6 +43,7 @@ export class App {
   props!: PropertiesPanel;
   timeline!: Timeline;
   ai!: AIPanel;
+  localRig!: LocalRigPanel;
   vg!: VGWorkspace;
   generate!: GenerateDialog;
   meshyBrowser!: MeshyBrowser;
@@ -72,7 +74,8 @@ export class App {
     ed.events.on("selection", () => this.vg.active && this.vg.renderPanel());
     this.cmds = new Commands(ed, this.vp);
     this.ai = new AIPanel(ed, this.cmds);
-    this.props = new PropertiesPanel(ed, this.cmds, this.ai);
+    this.localRig = new LocalRigPanel(ed);
+    this.props = new PropertiesPanel(ed, this.cmds, this.ai, this.localRig);
     document.getElementById("props")!.appendChild(this.props.el);
     this.timeline = new Timeline(ed, this.cmds);
     document.getElementById("timeline")!.appendChild(this.timeline.el);

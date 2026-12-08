@@ -8,6 +8,7 @@ import { PRESET_IDS } from "../rig/presets";
 import { h, clear, button, numberField, textField, checkbox, select, section, row } from "./dom";
 import { promptDialog } from "./dialogs";
 import { AIPanel } from "./ai";
+import type { LocalRigPanel } from "./local-rig";
 
 export const TABS: { id: string; label: string; icon: string }[] = [
   { id: "object", label: "Object", icon: "▣" },
@@ -30,12 +31,13 @@ export class PropertiesPanel {
   private statsCache = new Map<string, { key: string; stats: MeshStats }>();
   private pending = false;
 
-  constructor(private ed: Editor, private cmds: Commands, private ai: AIPanel) {
+  constructor(private ed: Editor, private cmds: Commands, private ai: AIPanel, private localRig?: LocalRigPanel) {
     this.tabsEl = h("div.prop-tabs");
     this.body = h("div.prop-body");
     this.el = h("div.properties", null, this.tabsEl, this.body);
     for (const ev of ["scene", "selection", "mode", "clips", "fitting", "geometry"] as const) ed.events.on(ev, () => this.schedule());
     ai.onChange = () => this.tab === "ai" && this.schedule();
+    if (localRig) localRig.onChange = () => this.tab === "rig" && this.schedule();
     this.render();
   }
 
@@ -231,6 +233,8 @@ export class PropertiesPanel {
       h("p.hint", null, "Select the mesh and the armature (Shift+click), then bind. Weights are computed locally with a heat-diffusion solver."),
       row(button("Bind with automatic weights (Ctrl+P)", () => this.cmds.bind())),
       m && m.armature ? row(button(`Unbind from ${m.armature.name}`, () => ed.unbind(m))) : null));
+    const lr = this.localRig?.section();
+    if (lr) out.push(lr);
     const arm = ed.activeArmature;
     if (arm) out.push(this.boneSection(arm));
     return out;
