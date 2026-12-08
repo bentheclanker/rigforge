@@ -15,7 +15,7 @@ Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
 | **Project files** | Native `.rigforge` (JSON, textures embedded): meshes with n-gons, UVs and vertex groups, materials, armatures, bindings and clips. |
 | **Modelling (Edit mode)** | Vertex, edge and face select; click, Shift-click and box select; G/R/S with X/Y/Z axis lock; move/rotate/scale gizmo; extrude, subdivide, delete, merge by distance, recalculate or flip normals, shade smooth or flat; primitives. |
 | **AI mesh cleanup** | One-click cleanup (merge duplicates, remove floating bits, fix normals, centre and ground). Also individual steps, scale to height, decimate (meshoptimizer), and a health report (pieces, open and non-manifold edges). |
-| **Rigging** | Humanoid template with **Mixamo bone names** (`mixamorig:Hips` … 25 bones). Place 8 markers (auto-guessed, with mirroring), then fit. **Local automatic weights**: a heat-diffusion solver in a Web Worker. Armature edit mode: move joints, add, extrude, delete, rename and re-parent bones, plus a deform flag. |
+| **Rigging** | **Skeleton editing (new in 0.3.0)**: move, rotate and scale the whole skeleton; gizmos on bones in Edit and Pose mode with Global/Local orientation; edit joints after binding without breaking the skin, plus *Re-weight affected bones*; X-axis mirror; snap joints into the mesh and *Centre joints in mesh*. See [Editing skeletons](#editing-skeletons-by-hand). Humanoid template with **Mixamo bone names** (`mixamorig:Hips` … 25 bones). Place 8 markers (auto-guessed, with mirroring), then fit. **Local automatic weights**: a heat-diffusion solver in a Web Worker. Armature edit mode: move joints, add, extrude, delete, rename and re-parent bones, plus a deform flag. |
 | **Weight painting** | Add, subtract, draw and smooth brushes with radius and strength (F / Shift+F). Auto-normalize. Ctrl+click a bone to pick its group. Blue-to-red heat display. |
 | **Animation** | Pose mode, keyframes (I / Alt+I) and a timeline with scrubbing, playback, keyframe jumps, **drag-to-move keyframes** and **copy/paste keys**. Offline **walk, run and idle presets**, generated procedurally and retargeted to your rig's proportions (no Mixamo assets bundled). Multiple clips per rig. |
 | **Generate from prompt / reference sheet (new in 0.3.0)** | Drop a multi-view reference sheet (auto-split into labelled views you can adjust), several view images, or a JSON/text prompt file onto the viewport. Generate with **Meshy, Tripo, Rodin or a free local GPU server (TRELLIS / Hunyuan3D-2)**, see the cost first, then auto clean-up, rig and build virtual geometry. Everything is saved to a searchable library. See [Generate](#generate-from-prompt--reference-sheet). |
@@ -62,6 +62,11 @@ Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
 | Ctrl+G | Generate from prompt / reference sheet |
 | Ctrl+, | Settings and API keys |
 | F9 | Virtual Geometry workspace on/off |
+| , | Global / Local transform orientation |
+| X / Y / Z twice (during G/R/S) | Lock to the axis in the other orientation |
+| Shift+X | X-axis mirror for bone edits and poses |
+| Shift+Tab | Snap joints into the mesh (also while dragging) |
+| Alt+C | Centre joints in mesh |
 
 ## Typical workflow
 
@@ -71,6 +76,24 @@ Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
 4. **Fix weights.** Switch to Weight Paint and Ctrl+click a bone to paint its group.
 5. **Animate.** In the **Animation** tab, click Walk, Run or Idle, or pose bones in Pose mode and key them with I.
 6. **Export.** Press Ctrl+E to write a GLB that contains the skin and every clip.
+
+## Editing skeletons by hand
+
+New in 0.3.0. The header has three toggles: **⊕ Global / ⟲ Local**, **⇋ X-Mirror** and **◎ Snap in mesh**. The same actions are in the **Rig** menu.
+
+- **Move, rotate or scale the whole skeleton.** Use *Rig → Select whole skeleton*, or click the armature, then press G/R/S or drag the gizmo.
+  - In **Object mode** this transforms the armature object. Bound meshes move with it.
+  - In **armature Edit mode**, *Select whole skeleton* (or A) selects every joint. The transform then changes the **rest pose** of the whole skeleton, and the mesh stays where it is. Use this to fit a rig to a mesh.
+- **Gizmos.** The Move (W), Rotate (Shift+W) and Scale (Shift+S) tools show draggable arrows and planes, rings, and scale handles. They work on objects, on joints in armature Edit mode, and on bones in Pose mode. Dragging an arrow, ring or handle locks to that axis.
+  - **,** toggles **Global/Local** orientation. In Local, the gizmo follows the active bone or object.
+  - During G/R/S, **X/Y/Z** locks an axis in the current orientation. Press the same key again for the other orientation, and a third time to unlock.
+- **Edit bones after binding.** Moving joints in Edit mode updates the rest pose and recomputes the inverse bind matrices of the bound meshes, so the skin doesn't jump.
+  - *Rig → Re-weight affected bones* recomputes automatic weights only for the bones you changed since the last re-weight. Other bones keep their weights, and every vertex is renormalised.
+  - All of this is undoable (Ctrl+Z).
+- **X-axis mirror** (Shift+X). Joint edits and pose transforms also apply, mirrored across the armature's X axis, to the counterpart bone. Recognised name pairs: `.L/.R`, `_L/_R`, `-L/-R`, `L_/R_`, `Left/Right` (including `mixamorig:LeftArm` ↔ `mixamorig:RightArm`) and `left/right`.
+- **Snap joints into the mesh.**
+  - With **◎ Snap in mesh** on (Shift+Tab, which also works mid-drag), dragged joints are centred in the mesh along the view direction. RigForge casts a ray through the joint, finds where it enters and leaves the mesh, and places the joint at the midpoint.
+  - **Centre joints in mesh** (Alt+C) centres the selected joints, or all joints if none are selected, in the mesh cross-section perpendicular to each bone. A parent's tail and its child's head stay together.
 
 ## Adding API keys
 
@@ -369,6 +392,7 @@ npm run build        # typecheck + renderer (Vite) + main/preload (esbuild)
 npm start            # run the app
 npm test             # unit tests (Vitest)
 npm run smoke        # end-to-end UI test with real keyboard/mouse under Xvfb (Linux), incl. a mock Meshy API
+npm run smoke:skeleton # real-mouse skeleton editing test: gizmo drags, X-mirror, snap into mesh, centre joints, re-weight, undo; writes screenshots/skeleton
 npm run smoke:gen    # end-to-end Generate test: drag-drop, sheet split, crop edit, cost confirm, mock Meshy multi-image, post-steps, library; writes screenshots/gen
 npm run screenshots  # regenerate ./screenshots (Xvfb)
 npm run dist:win     # unsigned NSIS x64 installer → release/ and dist-win/
