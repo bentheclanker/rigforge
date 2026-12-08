@@ -5,7 +5,7 @@ productName: RigForge
 copyright: Copyright © 2026 bentheclanker
 directories:
   output: release
-  buildResources: build
+  buildResources: buildres
 files:
   - dist/**
   - dist-electron/**
@@ -15,7 +15,7 @@ win:
   target:
     - target: nsis
       arch: [x64]
-  icon: build/icon.ico
+  icon: buildres/icon.ico
 nsis:
   oneClick: false
   perMachine: false
