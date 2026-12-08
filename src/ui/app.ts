@@ -8,6 +8,9 @@ import { AIPanel } from "./ai";
 import { openSettings } from "./settings";
 import { h, clear } from "./dom";
 import { VGWorkspace } from "./vg";
+import { GenerateDialog, openLibrary, trackedJobs, IMAGE_EXT, PROMPT_EXT } from "./generate";
+import { runPostSteps } from "./generate-post";
+import { IMPORT_EXTENSIONS } from "../io/import";
 import { confirmDialog, popupMenu, closePopup, MenuItem, openModal, promptDialog } from "./dialogs";
 
 const MODES: { id: Mode; label: string }[] = [
@@ -28,7 +31,7 @@ export const SHORTCUTS: [string, string][] = [
   ["Shift+A", "Add menu"], ["Shift+D", "Duplicate"], ["H / Alt+H", "Hide / unhide"], ["Ctrl+P", "Bind with automatic weights"],
   ["I / Alt+I", "Insert / delete keyframe"], ["Alt+R / Alt+G", "Clear pose rotation / location"], ["Space", "Play / pause"],
   ["← / → / ↑ / ↓", "Frame / keyframe step"], ["F / Shift+F (Weight Paint)", "Brush radius / strength"], ["Ctrl+click bone (Weight Paint)", "Paint that bone's group"],
-  ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"], ["Ctrl+N / O / S / Shift+S", "New / open / save / save as"], ["Ctrl+I / Ctrl+E", "Import / export GLB"], ["Ctrl+,", "Settings"],
+  ["Ctrl+Z / Ctrl+Shift+Z", "Undo / redo"], ["Ctrl+N / O / S / Shift+S", "New / open / save / save as"], ["Ctrl+I / Ctrl+E", "Import / export GLB"], ["Ctrl+G", "Generate from prompt / reference sheet"], ["Ctrl+,", "Settings"],
 ];
 
 export class App {
@@ -39,6 +42,7 @@ export class App {
   timeline!: Timeline;
   ai!: AIPanel;
   vg!: VGWorkspace;
+  generate!: GenerateDialog;
   private outliner = h("div.outliner-list");
   private statusText = h("span.status-text", null, "Ready");
   private statusStats = h("span.status-stats");
@@ -73,6 +77,16 @@ export class App {
     this.cmds.onShowTab = (t) => this.props.show(t);
     this.cmds.onOpenSettings = () => this.openSettings();
     this.ai.onOpenSettings = () => this.openSettings();
+    this.generate = new GenerateDialog(this);
+    this.ai.isTracked = (id) => trackedJobs.has(id);
+    this.ai.onImported = async (job, files, objs) => {
+      const t = trackedJobs.get(job.id);
+      if (!t) return;
+      trackedJobs.delete(job.id);
+      await runPostSteps(this, job, files, objs, t.steps, t.libraryId);
+    };
+    this.ai.onOpenGenerate = () => this.generate.open();
+    this.setupDrop(viewportWrap);
     this.vp.onChangeHint = (t) => (this.hint.textContent = t);
     ed.ui.confirm = confirmDialog;
 
@@ -116,6 +130,41 @@ export class App {
     this.ed.status("Welcome to RigForge. Shift+A adds objects, Ctrl+I imports a model, Settings (Ctrl+,) holds API keys.", "info");
   }
 
+  /** Drag images / prompt files onto the viewport → Generate dialog; model files → import. */
+  private setupDrop(target: HTMLElement) {
+    const overlay = h("div.drop-overlay", null, h("div", null, "Drop a reference sheet, view images or a prompt file to generate — or a model to import"));
+    target.appendChild(overlay);
+    let depth = 0;
+    const isFiles = (e: DragEvent) => !!e.dataTransfer && Array.from(e.dataTransfer.types || []).includes("Files");
+    target.addEventListener("dragenter", (e) => { if (!isFiles(e)) return; e.preventDefault(); depth++; overlay.classList.add("show"); });
+    target.addEventListener("dragover", (e) => { if (!isFiles(e)) return; e.preventDefault(); e.dataTransfer!.dropEffect = "copy"; });
+    target.addEventListener("dragleave", () => { if (--depth <= 0) { depth = 0; overlay.classList.remove("show"); } });
+    target.addEventListener("drop", async (e) => {
+      depth = 0;
+      overlay.classList.remove("show");
+      const files = Array.from(e.dataTransfer?.files || []);
+      if (!files.length) return;
+      e.preventDefault();
+      await this.handleDroppedFiles(files);
+    });
+    // Stop Electron navigating to a file dropped anywhere else.
+    window.addEventListener("dragover", (e) => e.preventDefault());
+    window.addEventListener("drop", (e) => e.preventDefault());
+  }
+
+  async handleDroppedFiles(files: File[]) {
+    const ext = (n: string) => n.split(".").pop()!.toLowerCase();
+    const read = async (f: File) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()), path: (() => { try { return window.rf.pathForFile(f) || undefined; } catch { return undefined; } })() });
+    const models = files.filter((f) => IMPORT_EXTENSIONS.includes(ext(f.name)));
+    const gen = files.filter((f) => IMAGE_EXT.includes(ext(f.name)) || PROMPT_EXT.includes(ext(f.name)));
+    for (const f of models) {
+      try { await this.ed.importBytes(f.name, (await read(f)).data); this.vp.frame(); } catch (err: any) { this.ed.status(`Couldn't import ${f.name}: ${err?.message || err}`, "error"); }
+    }
+    if (gen.length) await this.generate.addFiles(await Promise.all(gen.map(read)));
+    const other = files.length - models.length - gen.length;
+    if (other) this.ed.status(`Ignored ${other} file(s): drop images (PNG/JPG/WebP), prompt files (.json/.txt) or models (${IMPORT_EXTENSIONS.join(", ")}).`, "warn");
+  }
+
   openSettings() {
     openSettings(this.ed, this.ai);
   }
@@ -138,6 +187,9 @@ export class App {
         { label: "Import (GLB, GLTF, FBX, OBJ, STL)…", shortcut: "Ctrl+I", action: () => c().importModel() },
         { label: "Export GLB…", shortcut: "Ctrl+E", action: () => c().exportGLB(false) },
         { label: "Export selected as GLB…", action: () => c().exportGLB(true), disabled: !ed().selected.size },
+        { separator: true, label: "" },
+        { label: "Generate from prompt / reference sheet…", shortcut: "Ctrl+G", action: () => this.generate.open() },
+        { label: "Prompt library…", action: () => openLibrary(this) },
         { separator: true, label: "" },
         { label: "Settings & API keys…", shortcut: "Ctrl+,", action: () => this.openSettings() },
       ],
@@ -358,6 +410,7 @@ export class App {
       if (k === "c" && (ed.mode === "pose" || this.timelineFocused())) return done(), ed.copyKeyframes();
       if (k === "v" && (ed.mode === "pose" || this.timelineFocused())) return done(), ed.pasteKeyframes();
       if (k === ",") return done(), this.openSettings();
+      if (k === "g") return done(), this.generate.open();
       if (e.code === "Numpad1") return done(), vp.view("back");
       if (e.code === "Numpad3") return done(), vp.view("left");
       if (e.code === "Numpad7") return done(), vp.view("bottom");

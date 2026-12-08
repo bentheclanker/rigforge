@@ -12,6 +12,8 @@ export interface LibraryResult {
   rfvg?: string;
   thumbnail?: string;
   cost?: string;
+  /** Post-steps that ran, e.g. "Clean up: ok". */
+  steps?: string[];
   /** Absolute path of the entry folder's model file, filled in by list/get for the renderer. */
   modelPath?: string;
 }

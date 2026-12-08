@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import type { Editor } from "../editor/editor";
 import type { Commands } from "./commands";
+import type { SceneObject } from "../core/scene";
 import type { JobKind, JobSnapshot, KeyStatus, ProviderInfo } from "../../shared/ai-types";
 import { h, button, numberField, checkbox, select, section, row } from "./dom";
 
@@ -28,6 +29,10 @@ export class AIPanel {
   animResults: { action_id: number; name: string; category: string }[] = [];
   animPicked = new Set<number>();
   onChange: () => void = () => {};
+  /** Set by the Generate dialog: jobs whose import should skip the decimate prompt and run post-steps. */
+  isTracked: (jobId: string) => boolean = () => false;
+  onImported: ((job: JobSnapshot, files: { name: string; data: Uint8Array }[], objects: SceneObject[]) => Promise<void>) | null = null;
+  onOpenGenerate: (() => void) | null = null;
   onOpenSettings: () => void = () => {};
 
   constructor(private ed: Editor, private cmds: Commands) {}
@@ -48,15 +53,25 @@ export class AIPanel {
     rf.onJobResult(async (job, files) => {
       this.jobs.set(job.id, job);
       if (job.meta?.rigTaskId) this.rigTaskId = job.meta.rigTaskId;
-      for (const f of files) {
+      const tracked = this.isTracked(job.id);
+      const objects: SceneObject[] = [];
+      const bytes = files.map((f) => ({ name: f.name, data: f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data as any) }));
+      for (const f of bytes) {
         try {
-          await this.ed.importBytes(f.name, f.data instanceof Uint8Array ? f.data : new Uint8Array(f.data as any));
+          objects.push(...(await this.ed.importBytes(f.name, f.data, tracked ? { offerDecimate: false } : {})));
         } catch (e: any) {
           this.ed.status(`Couldn't import ${f.name}: ${e?.message || e}`, "error");
         }
       }
       this.cmds.vp.frame();
       this.ed.status(`${job.label}: done, imported ${files.length} file(s)`, "ok");
+      if (tracked && this.onImported) {
+        try {
+          await this.onImported(job, bytes, objects);
+        } catch (e: any) {
+          this.ed.status(`Post-steps failed: ${e?.message || e}`, "error");
+        }
+      }
       this.onChange();
     });
     this.onChange();
@@ -140,6 +155,9 @@ export class AIPanel {
     const genProviders = this.providers.map((x) => ({ value: x.id, label: x.name }));
     const keyOk = this.hasKey(p);
     const ks = this.keys.get(p.id) || [];
+    out.push(h("div.gen-callout", null,
+      button("✦ Generate from prompt / reference sheet…", () => this.onOpenGenerate?.(), { cls: "primary", title: "Reference sheets, several view images or prompt files; cost estimate; clean up / rig / VG after (Ctrl+G)" }),
+      h("p.hint", null, "Or drop images / prompt files onto the viewport.")));
     out.push(section("Provider",
       select(null, p.id, genProviders, (v) => {
         this.providerId = v;

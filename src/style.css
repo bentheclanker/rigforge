@@ -144,7 +144,7 @@ input[type="color"] { width: 44px; height: 22px; border: 1px solid #111; backgro
 .dialog-title { display: flex; justify-content: space-between; align-items: center; padding: 8px 12px; font-weight: 600; border-bottom: 1px solid var(--line); }
 .dialog-body { padding: 10px 12px; overflow: auto; }
 .dialog-footer { padding: 8px 12px; border-top: 1px solid var(--line); }
-.message { line-height: 1.5; margin: 4px 0 8px; }
+.message { line-height: 1.5; margin: 4px 0 8px; white-space: pre-line; }
 .provider-card { background: #2f2f2f; border-radius: 6px; padding: 8px; display: flex; flex-direction: column; gap: 6px; }
 .provider-head { display: flex; gap: 10px; align-items: baseline; }
 .provider-head a { color: var(--accent); }
@@ -187,3 +187,42 @@ kbd { background: #1b1b1b; border: 1px solid #111; border-radius: 3px; padding: 
 .vg-check { display: flex; gap: 6px; align-items: center; }
 .vg-asset b { color: #ddd; }
 .header .vg-toggle.active { background: var(--accent); color: #fff; }
+
+/* ---------- Generate from prompt / reference sheet ---------- */
+.dialog.gen-dialog { width: min(1080px, 96vw); max-height: 94vh; }
+.dialog.lib-dialog { width: min(820px, 94vw); }
+.gen-cols { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 14px; }
+.gen-left, .gen-right { display: flex; flex-direction: column; gap: 7px; min-width: 0; }
+.gen-right { border-left: 1px solid #2a2a2a; padding-left: 12px; }
+.gen-right .section-title { padding: 6px 0 3px; border-bottom: 1px solid #333; }
+.gen-toolbar { gap: 6px; flex-wrap: wrap; }
+.gen-sources { display: flex; gap: 4px; flex-wrap: wrap; }
+.gen-source { max-width: 220px; overflow: hidden; text-overflow: ellipsis; font-size: 11px; }
+.gen-source.active { background: var(--sel); color: #fff; }
+.gen-editor-wrap { background: repeating-conic-gradient(#2a2a2a 0% 25%, #222 0% 50%) 50% / 16px 16px; border: 1px solid #111; border-radius: 4px; display: flex; justify-content: center; padding: 6px; }
+.gen-editor { cursor: crosshair; touch-action: none; display: block; }
+.gen-drop { border: 2px dashed #444; border-radius: 6px; padding: 40px 20px; text-align: center; color: var(--dim); }
+.gen-views { display: flex; flex-direction: column; gap: 4px; max-height: 220px; overflow: auto; }
+.gen-view { display: flex; align-items: center; gap: 8px; padding: 3px 6px; background: var(--bg2); border-radius: 4px; border: 1px solid transparent; }
+.gen-view.selected { border-color: var(--accent); }
+.gen-view select { width: 130px; }
+.gen-thumb { width: 40px; height: 40px; object-fit: contain; background: #151515; border-radius: 3px; }
+.gen-swatch { width: 18px; height: 18px; border-radius: 9px; color: #111; font-weight: 700; font-size: 11px; display: grid; place-items: center; flex: 0 0 auto; }
+.gen-steps { display: flex; flex-direction: column; gap: 5px; }
+.gen-cost { background: var(--bg2); border-radius: 4px; padding: 7px 9px; min-height: 30px; }
+.gen-cost .warn { font-size: 11px; margin-top: 3px; }
+.gen-actions { gap: 6px; margin-top: 4px; }
+.gen-callout { padding: 8px; border-bottom: 1px solid #2a2a2a; }
+.gen-callout button { width: 100%; }
+.drop-overlay { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(40, 80, 150, 0.35); border: 3px dashed var(--accent); z-index: 20; pointer-events: none; font-size: 16px; color: #fff; text-shadow: 0 1px 3px #000; }
+.drop-overlay.show { display: flex; }
+.lib { display: flex; flex-direction: column; gap: 8px; }
+.lib input[type="search"] { flex: 1; background: #1b1b1b; border: 1px solid #111; border-radius: 4px; padding: 5px 7px; color: inherit; }
+.lib-list { display: flex; flex-direction: column; gap: 6px; max-height: 60vh; overflow: auto; }
+.lib-card { display: flex; gap: 10px; align-items: center; padding: 6px; background: var(--bg2); border-radius: 5px; }
+.lib-thumb { width: 64px; height: 64px; object-fit: contain; background: #151515; border-radius: 4px; flex: 0 0 auto; }
+.lib-thumb.empty { display: grid; place-items: center; color: #555; font-size: 22px; }
+.lib-info { flex: 1; min-width: 0; }
+.lib-prompt { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; max-width: 300px; }
+button.danger { background: #7a2e2a; border-color: #4f1c19; }

@@ -315,7 +315,7 @@ export class VGWorkspace {
 }
 
 /** Samples three.js textures on the CPU (for baking base colour into vertex colours). */
-function canvasSampler(): TextureSampler {
+export function canvasSampler(): TextureSampler {
   const cache = new Map<THREE.Texture, { w: number; h: number; d: Uint8ClampedArray } | null>();
   return (tex, u, v) => {
     let img = cache.get(tex);
