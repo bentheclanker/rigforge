@@ -40,13 +40,16 @@ export class GenerateDialog {
   modal: ModalHandle | null = null;
   private body = h("div.gen");
   private editor = h("canvas.gen-editor") as HTMLCanvasElement;
+  /** Pointer events go to the padded wrapper so handles on the image edge are easy to grab. */
+  private editorWrap = h("div.gen-editor-wrap", null, this.editor);
   private scale = 1;
   private drag: { mode: "move" | "resize" | "new"; view: number; corner?: string; start: { x: number; y: number }; orig: Box } | null = null;
 
   constructor(private app: App) {
-    this.editor.addEventListener("pointerdown", (e) => this.onDown(e));
-    this.editor.addEventListener("pointermove", (e) => this.onMove(e));
-    this.editor.addEventListener("pointerup", () => this.onUp());
+    this.editorWrap.addEventListener("pointerdown", (e) => this.onDown(e));
+    this.editorWrap.addEventListener("pointermove", (e) => this.onMove(e));
+    this.editorWrap.addEventListener("pointerup", () => this.onUp());
+    this.editorWrap.addEventListener("pointercancel", () => this.onUp());
   }
 
   get providers(): ProviderInfo[] {
@@ -336,9 +339,13 @@ export class GenerateDialog {
 
   private onDown(e: PointerEvent) {
     if (!this.sources[this.current]) return;
-    this.editor.setPointerCapture(e.pointerId);
+    if (e.button !== 0) return;
+    const img = this.sources[this.current].img;
     const p = this.toImg(e);
     const hit = this.hit(p);
+    const inside = p.x >= 0 && p.y >= 0 && p.x <= img.width && p.y <= img.height;
+    if (!hit && !inside) return;
+    this.editorWrap.setPointerCapture(e.pointerId);
     if (hit) {
       this.selected = hit.view;
       this.drag = { mode: hit.corner ? "resize" : "move", view: hit.view, corner: hit.corner, start: p, orig: { ...this.views[hit.view].crop } };
@@ -354,7 +361,7 @@ export class GenerateDialog {
     const p = this.toImg(e);
     if (!this.drag) {
       const hit = this.hit(p);
-      this.editor.style.cursor = hit?.corner ? (hit.corner === "nw" || hit.corner === "se" ? "nwse-resize" : "nesw-resize") : hit ? "move" : "crosshair";
+      this.editorWrap.style.cursor = hit?.corner ? (hit.corner === "nw" || hit.corner === "se" ? "nwse-resize" : "nesw-resize") : hit ? "move" : "crosshair";
       return;
     }
     const d = this.drag, o = d.orig, dx = p.x - d.start.x, dy = p.y - d.start.y;
@@ -461,7 +468,7 @@ export class GenerateDialog {
     const cur = this.sources[this.current];
     const left = h("div.gen-left", null, toolbar,
       this.sources.length ? tabs : null,
-      cur ? h("div.gen-editor-wrap", null, this.editor) : h("div.gen-drop", null,
+      cur ? this.editorWrap : h("div.gen-drop", null,
         h("p", null, "Drop a reference sheet, view images or a prompt file onto the 3D viewport, or use the buttons above."),
         h("p.hint", null, "No images? Write a prompt on the right for text-to-3D.")),
       cur ? h("div.row", null,

@@ -1,7 +1,7 @@
 {
   "name": "rigforge",
   "productName": "RigForge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A Blender-style 3D editor for cleaning up, rigging and animating hand-made and AI-made characters.",
   "author": "bentheclanker",
   "license": "UNLICENSED",
@@ -18,7 +18,8 @@
     "test": "vitest run",
     "screenshots": "node scripts/screenshots.mjs",
     "dist:win": "npm run build && electron-builder --win nsis --x64 --publish never && node scripts/copy-installer.mjs",
-    "smoke": "node scripts/smoke.mjs"
+    "smoke": "node scripts/smoke.mjs",
+    "smoke:gen": "node scripts/gen-smoke.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
