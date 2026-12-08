@@ -29,3 +29,10 @@ nsis:
   shortcutName: RigForge
   artifactName: RigForge-Setup-${version}-x64.${ext}
 publish: null
+# Local AI rigger bridge (Python scripts only; Python, PyTorch and model weights are downloaded on demand).
+extraResources:
+  - from: tools/local-rig
+    to: local-rig
+    filter:
+      - "**/*.py"
+      - "!**/__pycache__/**"

@@ -1,3 +1,4 @@
+import type { InstallState, LocalRigRequest, LocalRigResult, LocalRigServerState, RigPlan, SystemInfo } from "./local-rig-types";
 import type { MeshyFormat, MeshyListPage, MeshyListType, MeshyModelItem } from "./meshy-library-types";
 import type { CostEstimate, JobRequest, JobSnapshot, KeyStatus, ProviderInfo } from "./ai-types";
 import type { LibraryEntry, LibraryFile, LibraryResult, LibrarySummary } from "./library-types";
@@ -26,6 +27,19 @@ export interface RigForgeBridge {
   meshyAnimations(search: string): Promise<{ action_id: number; name: string; category: string }[]>;
   onJobUpdate(cb: (job: JobSnapshot) => void): void;
   onJobResult(cb: (job: JobSnapshot, files: { name: string; data: Uint8Array }[]) => void): void;
+  localRigDetect(gpuIndex?: number | null): Promise<{ sys: SystemInfo; plan: RigPlan }>;
+  localRigState(): Promise<InstallState>;
+  localRigInstall(gpuIndex?: number | null): Promise<InstallState>;
+  localRigCancelInstall(): Promise<void>;
+  localRigUninstall(): Promise<InstallState>;
+  localRigServerState(): Promise<LocalRigServerState>;
+  localRigServerStart(): Promise<LocalRigServerState>;
+  localRigServerStop(): Promise<LocalRigServerState>;
+  localRigRun(req: LocalRigRequest, key: string): Promise<LocalRigResult>;
+  localRigCancel(key: string): Promise<void>;
+  localRigOpenDir(): Promise<string>;
+  /** kind: "install" (InstallState) | "log" (string) | "server" (LocalRigServerState) | "progress" (job state + key). */
+  onLocalRig(cb: (kind: string, payload: any) => void): void;
   setTitle(title: string): void;
   vgPickInput(): Promise<string | null>;
   vgPickRfvg(): Promise<string | null>;

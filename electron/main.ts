@@ -14,6 +14,9 @@ import { listMeshyModels, downloadMeshyModel, fetchMeshyThumbnail } from "./ai/m
 import type { MeshyFormat } from "../shared/meshy-library-types";
 import { LibraryStore } from "./library";
 import { runCli } from "./vg/cli";
+import { execFile, spawn } from "node:child_process";
+import { LocalRigManager } from "./local-rig/manager";
+import type { LocalRigRequest } from "../shared/local-rig-types";
 
 const argv = process.argv;
 if (process.platform === "linux" && (process.env.RIGFORGE_BASIC_STORE === "1" || argv.some((a) => a.startsWith("--automation=")))) {
@@ -131,6 +134,48 @@ if (cliIndex >= 0) {
     return { name: r.name, data: r.data, format: r.format, item: r.item };
   });
   ipcMain.handle("meshy:thumb", async (_e, url: string) => fetchMeshyThumbnail(await meshyCtx(), String(url)));
+  // ---- Local AI rigger (optional; installs into %LOCALAPPDATA%\\RigForge\\local-ai) ----
+  const bridgeDir = app.isPackaged ? path.join(process.resourcesPath, "local-rig") : path.join(app.getAppPath(), "tools", "local-rig");
+  const localRig = new LocalRigManager({
+    bridgeDir,
+    fetch,
+    emit: (ch, payload) => win?.webContents.send(ch, payload),
+    exec: (cmd, args, timeoutMs) => new Promise((resolve, reject) => {
+      execFile(cmd, args, { timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err: any, stdout, stderr) => {
+        if (err && err.code === "ENOENT") return reject(err);
+        resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: String(stdout), stderr: String(stderr) });
+      });
+    }),
+    installerDeps: () => ({
+      fetch: fetch as any,
+      platform: process.platform,
+      bridgeDir,
+      rigforgeVersion: app.getVersion(),
+      run: (cmd, args, o) => new Promise((resolve) => {
+        const p = spawn(cmd, args, { cwd: o.cwd, env: { ...process.env, ...(o.env || {}) }, windowsHide: true });
+        let out = "";
+        const onData = (d: Buffer) => { const t = d.toString(); out = (out + t).slice(-20000); for (const l of t.split(/\r?\n/)) if (l.trim()) o.onLine?.(l); };
+        p.stdout.on("data", onData);
+        p.stderr.on("data", onData);
+        o.signal?.addEventListener("abort", () => p.kill(), { once: true });
+        p.on("error", (e) => resolve({ code: -1, output: `${out}\n${e.message}` }));
+        p.on("close", (code) => resolve({ code: code ?? -1, output: out }));
+      }),
+    }),
+  });
+  ipcMain.handle("localrig:detect", async (_e, gpuIndex?: number) => localRig.detect(gpuIndex === undefined || gpuIndex === null ? {} : { gpuIndex }));
+  ipcMain.handle("localrig:state", () => localRig.state());
+  ipcMain.handle("localrig:install", (_e, gpuIndex?: number) => localRig.runInstall(gpuIndex === undefined || gpuIndex === null ? {} : { gpuIndex }));
+  ipcMain.handle("localrig:cancelInstall", () => localRig.cancelInstall());
+  ipcMain.handle("localrig:uninstall", () => localRig.uninstall());
+  ipcMain.handle("localrig:serverState", () => localRig.serverState());
+  ipcMain.handle("localrig:serverStart", () => localRig.startServer());
+  ipcMain.handle("localrig:serverStop", () => localRig.stopServer());
+  ipcMain.handle("localrig:rig", (_e, req: LocalRigRequest, key: string) => localRig.rig(req, String(key)));
+  ipcMain.handle("localrig:cancelRig", (_e, key: string) => localRig.cancelRig(String(key)));
+  ipcMain.handle("localrig:openDir", () => shell.openPath(localRig.dir));
+  localRig.launchCheck().catch(() => null);
+  app.on("before-quit", () => { localRig.stopServer().catch(() => null); });
   ipcMain.on("app:title", (_e, t: string) => win?.setTitle(t));
   ipcMain.handle("ai:estimate", (_e, id: string, req: JobRequest) => registry.get(id)?.estimate?.(req) ?? null);
 

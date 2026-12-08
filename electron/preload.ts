@@ -27,6 +27,20 @@ const api: RigForgeBridge = {
   onJobResult: (cb) => {
     ipcRenderer.on("ai:result", (_e, job, files) => cb(job, files));
   },
+  localRigDetect: (g) => ipcRenderer.invoke("localrig:detect", g),
+  localRigState: () => ipcRenderer.invoke("localrig:state"),
+  localRigInstall: (g) => ipcRenderer.invoke("localrig:install", g),
+  localRigCancelInstall: () => ipcRenderer.invoke("localrig:cancelInstall"),
+  localRigUninstall: () => ipcRenderer.invoke("localrig:uninstall"),
+  localRigServerState: () => ipcRenderer.invoke("localrig:serverState"),
+  localRigServerStart: () => ipcRenderer.invoke("localrig:serverStart"),
+  localRigServerStop: () => ipcRenderer.invoke("localrig:serverStop"),
+  localRigRun: (req, key) => ipcRenderer.invoke("localrig:rig", req, key),
+  localRigCancel: (key) => ipcRenderer.invoke("localrig:cancelRig", key),
+  localRigOpenDir: () => ipcRenderer.invoke("localrig:openDir"),
+  onLocalRig: (cb) => {
+    for (const ch of ["localrig:install", "localrig:log", "localrig:server", "localrig:progress"]) ipcRenderer.on(ch, (_e, payload) => cb(ch.slice(9), payload));
+  },
   setTitle: (t) => ipcRenderer.send("app:title", t),
   vgPickInput: () => ipcRenderer.invoke("vg:pickInput"),
   vgPickRfvg: () => ipcRenderer.invoke("vg:pickRfvg"),
