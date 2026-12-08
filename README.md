@@ -1,13 +1,13 @@
 # RigForge
 
 A Blender-style desktop editor for **cleaning up, rigging and animating 3D characters**, whether you modelled them by hand or generated them with AI.
-Windows x64 (Electron + three.js). Version **0.2.0**: private testing build.
+Windows x64 (Electron + three.js). Version **0.3.0**: unsigned testing build.
 
 ![Rigged mannequin mid-walk](screenshots/01-rigged-walk-pose-mode.png)
 
 ## What it does
 
-| Area | v0.2.0 |
+| Area | v0.3.0 |
 |---|---|
 | **UI** | Blender-like layout: menu bar, mode switcher, tool shelf, 3D viewport with navigation gizmo, outliner, properties tabs, timeline and status bar. Blender hotkeys (see below). |
 | **Import** | GLB, glTF, FBX, OBJ, STL. Skeletons, skin weights and animation clips come in from GLB/glTF/FBX. Meshes over a triangle threshold (default 200,000) prompt to decimate. |
@@ -18,7 +18,8 @@ Windows x64 (Electron + three.js). Version **0.2.0**: private testing build.
 | **Rigging** | Humanoid template with **Mixamo bone names** (`mixamorig:Hips` … 25 bones). Place 8 markers (auto-guessed, with mirroring), then fit. **Local automatic weights**: a heat-diffusion solver in a Web Worker. Armature edit mode: move joints, add, extrude, delete, rename and re-parent bones, plus a deform flag. |
 | **Weight painting** | Add, subtract, draw and smooth brushes with radius and strength (F / Shift+F). Auto-normalize. Ctrl+click a bone to pick its group. Blue-to-red heat display. |
 | **Animation** | Pose mode, keyframes (I / Alt+I) and a timeline with scrubbing, playback, keyframe jumps, **drag-to-move keyframes** and **copy/paste keys**. Offline **walk, run and idle presets**, generated procedurally and retargeted to your rig's proportions (no Mixamo assets bundled). Multiple clips per rig. |
-| **AI providers** | **Meshy**: text-to-3D and image-to-3D (meshy-7.1, meshy-6, meshy-6-lite), auto-rig, and animation library. A **custom endpoint** provider can be templated to any async HTTP 3D API. Providers sit behind a pluggable `AIProvider` interface (`electron/ai/provider.ts`). Each provider's base URL is editable. Results are imported automatically. |
+| **Generate from prompt / reference sheet (new in 0.3.0)** | Drop a multi-view reference sheet (auto-split into labelled views you can adjust), several view images, or a JSON/text prompt file onto the viewport. Generate with **Meshy, Tripo, Rodin or a free local GPU server (TRELLIS / Hunyuan3D-2)**, see the cost first, then auto clean-up, rig and build virtual geometry. Everything is saved to a searchable library. See [Generate](#generate-from-prompt--reference-sheet). |
+| **AI providers** | **Meshy**: text-to-3D, image-to-3D, multi-image-to-3D (meshy-7.5, 7.1, 6, 6-lite), auto-rig, and animation library. **Tripo** v3, **Rodin** (Hyper3D) v2 and **Local GPU**: text, image and multi-view to 3D. A **custom endpoint** provider can be templated to any async HTTP 3D API. Providers sit behind a pluggable `AIProvider` interface (`electron/ai/provider.ts`). Each provider's base URL is editable. Results are imported automatically. |
 | **API keys** | Entered in Settings and encrypted with Electron `safeStorage` (Windows DPAPI) in `%APPDATA%/RigForge/keys.json`. Only the last 4 characters are ever shown. Keys stay in the main process and are never hard-coded or logged. |
 | **Virtual geometry (new in 0.2.0)** | Nanite-style virtualized geometry for huge scans, AI meshes and thousands of instances: offline cluster-DAG builder, paged `.rfvg` files, a WebGPU renderer with GPU culling, per-cluster LOD, a software rasterizer and streaming. See [Virtual geometry](#virtual-geometry). |
 | **Undo** | Ctrl+Z / Ctrl+Shift+Z across modelling, rigging, painting and animation (60 steps). |
@@ -58,12 +59,13 @@ Windows x64 (Electron + three.js). Version **0.2.0**: private testing build.
 | Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
 | Ctrl+N / O / S / Shift+S | New / open / save / save as |
 | Ctrl+I / Ctrl+E | Import / export GLB |
+| Ctrl+G | Generate from prompt / reference sheet |
 | Ctrl+, | Settings and API keys |
 | F9 | Virtual Geometry workspace on/off |
 
 ## Typical workflow
 
-1. **Get a character.** Generate one in the **AI** tab (Meshy), or import one with Ctrl+I. A-pose or T-pose works best.
+1. **Get a character.** Drop a reference sheet or prompt file on the viewport (or Ctrl+G) to generate one, use the **AI** tab, or import one with Ctrl+I. A-pose or T-pose works best.
 2. **Clean it up.** In the **Cleanup** tab, click *Clean up AI mesh*, then decimate if the mesh is heavy.
 3. **Rig it.** In the **Rig** tab, click *Add humanoid rig…*, nudge the 8 markers (G, or the Move tool), then click *Fit rig + bind*.
 4. **Fix weights.** Switch to Weight Paint and Ctrl+click a bone to paint its group.
@@ -72,9 +74,123 @@ Windows x64 (Electron + three.js). Version **0.2.0**: private testing build.
 
 ## Adding API keys
 
-Open **Settings** (⚙ top-right, or Ctrl+,). Under **API keys**, paste your Meshy key (it starts with `msy_`) and click **Save**, then **Test connection**.
+Open **Settings** (⚙ top-right, or Ctrl+,). Under **API keys**, paste your Meshy (`msy_…`), Tripo (`tsk_…`) or Rodin key and click **Save**, then **Test connection**. The Local GPU provider has no key, just a URL.
 Meshy API access needs a paid Meshy plan. Approximate costs in credits: text-to-3D about 30 (20 for the shape plus 10 for texture), image-to-3D 20–35, auto-rig 5, and 3 per animation action.
 Each provider's **Base URL** can be changed, for example to point at a proxy. The **Custom endpoint** section maps any async JSON API that returns a task id and later a GLB URL.
+
+## Generate from prompt / reference sheet
+
+**File → Generate from prompt / reference sheet…** (Ctrl+G), the **✦ Generate** button at the top of the AI tab, or just **drag files onto the 3D viewport**:
+
+| Drop / pick | What happens |
+|---|---|
+| One image | Treated as a **multi-view reference sheet** and auto-split into views (front / side / back …). |
+| Several images | One view each (label them). |
+| `.json` / `.txt` prompt file | Fills prompt, negative prompt, provider, model, pose, polycount, texture and post-steps. JSON files can reference a `sheet` and `views` (relative to the prompt file). |
+| `.glb` `.gltf` `.fbx` `.obj` `.stl` | Imported straight into the scene, as before. |
+
+![Generate dialog with a split reference sheet](screenshots/gen/04-crop-adjusted-steps.png)
+
+**Sheet splitting.** RigForge finds the background colour from the image border (or transparency), masks the foreground, and cuts the sheet along empty gutters (recursive XY-cut). Small pieces such as captions ("FRONT", "SIDE") are dropped; a detached hat or weapon close to a figure is merged into it. Each panel becomes a view with a padded crop box. Labels are guessed left to right (3 panels → front, right, back; 4 → front, left, back, right).
+In the editor you can **drag a box to move it, drag a corner to resize, drag empty space to add a view**, pick each view's label, delete views, or press *Re-detect views* / *Whole image as one view*.
+
+**What gets sent.** No views → text-to-3D. One view → image-to-3D. Two or more → the provider's multi-view endpoint (front view first). The dialog checks each provider's limits (view count, required labels, duplicate labels) before sending.
+
+**Cost before sending.** The dialog shows a live estimate for the chosen provider and settings. For paid providers, *Generate…* asks you to confirm the amount first (including +5 credits when the Meshy auto-rig post-step is on). Estimates come from the providers' published price lists (checked 8 Dec 2026); your bill is what the provider charges.
+
+**After generation** (each on/off, remembered per preset):
+- **Clean up mesh**: the one-click AI clean-up (merge duplicates, drop floating bits, fix normals, centre and ground).
+- **Rig**: *RigForge humanoid fit* (offline: auto-placed markers, Mixamo-named 25-bone rig, automatic weights) or *Meshy auto-rig* (a second Meshy job, 5 credits).
+- **Build virtual geometry**: writes a `.rfvg` into the library entry.
+- All off = **import as is**.
+
+Presets: *Character: clean up + humanoid rig*, *Character: clean up + Meshy auto-rig*, *Prop: clean up only*, *Dense scan: virtual geometry*, *Import as is*.
+
+### Prompt files
+
+Schema: [`docs/rigforge-prompt.schema.json`](docs/rigforge-prompt.schema.json) (JSON Schema 2020-12). Example: [`docs/examples/knight.rfprompt.json`](docs/examples/knight.rfprompt.json) with [`knight-sheet.png`](docs/examples/knight-sheet.png).
+
+```json
+{
+  "rigforgePrompt": 1,
+  "name": "Stylised knight",
+  "prompt": "stylised knight in worn plate armour, full body, hands open, game character",
+  "negativePrompt": "pedestal, base, weapon fused to hand, extra limbs",
+  "provider": "meshy",            // meshy | tripo | rodin | local
+  "model": "latest",              // provider model / Rodin tier
+  "pose": "A",                    // A | T | none
+  "polycount": 30000,             // 0 = provider default
+  "texture": true,
+  "sheet": "knight-sheet.png",    // auto-split; or "views": [{ "image": "front.png", "label": "front", "crop": {x,y,w,h} }]
+  "preset": "character",
+  "postSteps": { "cleanup": true, "rig": "humanoid", "virtualGeometry": false },
+  "providerOptions": {},          // raw provider options, e.g. { "tier": "Gen-2.5-Medium" }
+  "seed": 42,
+  "tags": ["character"]
+}
+```
+(Comments are for illustration only; real files are plain JSON.) Unknown keys are reported as warnings and ignored. **Save prompt file…** in the dialog writes this format.
+
+Plain-text prompt files are also accepted: the text is the prompt, and optional header lines set fields:
+```
+name: Goblin
+provider: tripo
+pose: A
+polycount: 20000
+texture: off
+negative: extra limbs
+A small green goblin holding a lantern
+```
+
+### Library
+
+Every generation (and **Save to library**) stores the prompt, the source images, the view crops and labels, and the settings in **`%APPDATA%/RigForge/library/<date>-<name>/`** (`entry.json` plus copies of the images). Results add `result-<time>.glb`, a viewport thumbnail, the `.rfvg` if built, the provider cost when reported, and which post-steps ran.
+**File → Prompt library…** lets you search (name, prompt, provider, model, tags), **Open** an entry back into the dialog (crops restored), **Re-run** it, **Import result**, **Duplicate**, **Delete**, or open the folder.
+
+![Library](screenshots/gen/09-library.png)
+
+### Generators
+
+All four sit behind the same `AIProvider` interface (`electron/ai/*.ts`). Keys go into the encrypted vault in Settings; base URLs are editable. Endpoints and prices were checked on 8 Dec 2026.
+
+| | Meshy | Tripo | Rodin (Hyper3D) | Local GPU |
+|---|---|---|---|---|
+| Key | `msy_…` (Pro plan or higher) | `tsk_…` (pay-as-you-go balance) | Hyper3D API key (Creator or Business plan) | none |
+| Text → 3D | `POST /openapi/v2/text-to-3d` (preview, then refine) | `POST /v3/generation/text-to-model` | `POST /api/v2/rodin` (prompt only) | TRELLIS adapter with `--text` |
+| Image → 3D | `POST /openapi/v1/image-to-3d` | `POST /v3/files` upload, then `/v3/generation/image-to-model` | `POST /api/v2/rodin` (multipart) | `POST /send` |
+| Multi-view | `POST /openapi/v1/multi-image-to-3d`, 1–4 images, front first | `/v3/generation/multiview-to-model`: front + left/back/right, 2–4 | same `/rodin` call, 1–5 images (front first) | TRELLIS adapter: `images[]`; Hunyuan3D-2: front only |
+| Status / result | `GET …/{id}` | `GET /v3/tasks/{id}` | `POST /api/v2/status`, `POST /api/v2/download` | `GET /status/{uid}` (base64 GLB) |
+| Negative prompt | appended as "Avoid: …" (text only) | native (255 chars) | no (ignored) | TRELLIS adapter accepts, model ignores |
+| A/T pose | yes (`pose_mode`) | no | yes (`TAPose`, A/T chosen by the model) | no |
+| Polycount | `target_polycount` | `face_limit` | `quality_override` | `face_count` |
+| Cost (estimate) | 20 credits mesh + 10 texture (meshy-6-lite: 5 + 10); auto-rig 5. ≈ $0.02/credit on Pro | text $0.10 / $0.20 textured; image & multi-view $0.20 / $0.30; HD texture +$0.10, detailed geometry +$0.20 (1 credit = $0.01; failed tasks free) | 0.5 credit per generation, +0.5 for Gen-2.5-Extreme-High (≈ $1.50/credit direct, less on a plan). Creator plan = Gen-2.5-Low / Extreme-Low only; Business ($120/mo) = all tiers | free (your GPU) |
+
+### Local generation (free, your own GPU)
+
+RigForge bundles **no Python and no model weights**. It talks to a server you run on `localhost` (default `http://127.0.0.1:8081`, change it in Settings → Local GPU → Base URL). The **Test connection** button is in Settings and in the Generate dialog.
+
+**Option A: TRELLIS (recommended; MIT licence, code and weights).** Needs an NVIDIA GPU with 16 GB+ VRAM; TRELLIS officially supports Linux (on Windows use WSL2).
+1. Install TRELLIS following its README: `git clone --recurse-submodules https://github.com/microsoft/TRELLIS && cd TRELLIS && . ./setup.sh --new-env --basic --xformers --flash-attn --diffoctreerast --spconv --mipgaussian --kaolin --nvdiffrast`
+2. Copy RigForge's adapter [`tools/local-gen/trellis_server.py`](tools/local-gen/trellis_server.py) (MIT, standard library only) into the TRELLIS folder and run it in the TRELLIS environment:
+   `python trellis_server.py --port 8081` (add `--text` to also load TRELLIS-text for text-to-3D). Weights download from Hugging Face on first run.
+3. In RigForge: Settings → Local GPU → *Test connection*. Pick **Local GPU** in the Generate dialog; Server = *RigForge TRELLIS adapter*.
+   `python trellis_server.py --mock` runs without a GPU and returns a cube, to check the connection.
+
+**Option B: Hunyuan3D-2's own `api_server.py`.** RigForge speaks its `/send` + `/status` protocol (image → 3D only; its text-to-3D stage is disabled; multi-view sends just the front view; it never reports errors, so a failed job shows as still processing). Start it with `python api_server.py --host 127.0.0.1 --port 8081` and pick Server = *Hunyuan3D-2*.
+> **Licence warning:** Hunyuan3D-2 is under the *Tencent Hunyuan 3D 2.0 Community License*, which **does not apply in the European Union, the United Kingdom or South Korea**, so there is no licence to use it there. Use TRELLIS instead if you are in those regions.
+
+Licences: TRELLIS code and the TRELLIS-image/text weights are MIT. Some TRELLIS dependencies have their own terms (e.g. NVIDIA's **nvdiffrast** is non-commercial); check them before commercial use. RigForge's adapter is MIT.
+
+### Generate tests
+
+No test makes a live or paid API call.
+- `tests/gen-sheet.test.ts` (9): sheet splitting on synthetic sheets: 3-view strip, 4 views on a noisy coloured background, caption text dropped, 2×2 grid, transparent background, detached hat merged and specks ignored, touching views, framed panels, crop helpers.
+- `tests/gen-spec.test.ts` (9): prompt-file schema validation, plain-text headers, round trip, presets, and that `docs/rigforge-prompt.schema.json` and the example agree with the validator.
+- `tests/gen-providers.test.ts` (11): request building for Meshy, Tripo, Rodin and local, cost estimates, multipart encoding, dialog → request mode selection and limit checks.
+- `tests/gen-http.test.ts` (9): real local HTTP mock servers for Meshy (multi-image), Tripo (file upload + multiview), Rodin (multipart, 201-with-error) and the local protocol, run through the app's job runner; key/connection tests.
+- `tests/library.test.ts` (5): library save/search/duplicate/delete/results and path-traversal rejection.
+- `tests/trellis-adapter.test.ts` (3): runs `trellis_server.py --mock` and drives it with the local provider.
+- `npm run smoke:gen` (25 checks): the real app under Xvfb with real mouse input. It drops a prompt file and a sheet on the viewport, checks the split, resizes a crop by dragging a corner, adds and deletes a view, relabels, toggles a post-step, compares the estimates, saves to the library, confirms the cost, and generates against a mock Meshy server. It then checks the clean-up, the humanoid rig, the `.rfvg` and the library result, and runs library search, duplicate, delete and re-open. Screenshots go to `screenshots/gen/`.
 
 ## Virtual geometry
 
@@ -253,6 +369,7 @@ npm run build        # typecheck + renderer (Vite) + main/preload (esbuild)
 npm start            # run the app
 npm test             # unit tests (Vitest)
 npm run smoke        # end-to-end UI test with real keyboard/mouse under Xvfb (Linux), incl. a mock Meshy API
+npm run smoke:gen    # end-to-end Generate test: drag-drop, sheet split, crop edit, cost confirm, mock Meshy multi-image, post-steps, library; writes screenshots/gen
 npm run screenshots  # regenerate ./screenshots (Xvfb)
 npm run dist:win     # unsigned NSIS x64 installer → release/ and dist-win/
 node scripts/vg-screenshots.mjs   # in-app VG end-to-end run + screenshots/vg (Xvfb, WebGPU on SwiftShader)
@@ -261,9 +378,9 @@ node scripts/vg-screenshots.mjs   # in-app VG end-to-end run + screenshots/vg (X
 The installer is **unsigned**, so Windows SmartScreen shows "Windows protected your PC". Click *More info*, then *Run anyway*.
 For public distribution, sign it with an OV/IV code-signing certificate. Azure Trusted Signing isn't open to UK individuals.
 
-## Auto-update: off in this private build
+## Auto-update: off
 
-While the GitHub repo is private for testing, v0.1.0 ships **without auto-update**: `publish: null` in `electron-builder.yml`, no `latest.yml`, and `AUTO_UPDATE_ENABLED = false`.
+RigForge ships **without auto-update** (the repo is public, but updates stay manual until the installer is code-signed): `publish: null` in `electron-builder.yml`, no `latest.yml`, and `AUTO_UPDATE_ENABLED = false`.
 The electron-updater wiring stays in `electron/updater.ts`, disabled, so switching it on later only takes a few lines.
 
 ### Going public: turning on auto-update
@@ -277,7 +394,7 @@ The electron-updater wiring stays in `electron/updater.ts`, disabled, so switchi
      repo: rigforge
    ```
 3. In `scripts/copy-installer.mjs`, delete the `latest.yml` guard (the line that throws when `latest.yml` exists).
-4. Make the repo public: `gh repo edit bentheclanker/rigforge --visibility public --accept-visibility-change-consequences`.
+4. (The repo is already public.)
 5. Bump `version` in `package.json`, then build with `npx electron-builder --win nsis --x64 --publish never`.
 6. Create a GitHub Release whose tag matches the version (for example `v0.2.0`). Upload **both** `release/RigForge-Setup-<version>-x64.exe` **and** `release/latest.yml`, for example `gh release create v0.2.0 release/RigForge-Setup-0.2.0-x64.exe release/latest.yml`.
 7. Installed copies check that release feed on startup and offer the update. Code-sign the installer (see above) so updates install without SmartScreen prompts.
@@ -285,13 +402,16 @@ The electron-updater wiring stays in `electron/updater.ts`, disabled, so switchi
 ## Project layout
 
 ```
-electron/        main process: windows, IPC, key vault, settings, AI job runner, providers (meshy, custom), updater (off)
+electron/        main process: windows, IPC, key vault, settings, library store, AI job runner, providers (meshy, tripo, rodin, local, custom), updater (off)
 shared/          types shared by main + renderer, build flags
 src/core/        PolyMesh (n-gon mesh), mesh operators, decimation, scene objects
 src/rig/         humanoid template, auto-weights (+ worker), animation clips, walk/run/idle presets, mannequin
 src/io/          import (GLB/glTF/FBX/OBJ/STL), GLB export, .rigforge projects
 src/editor/      editor state, undo, viewport (picking, transforms, brush), overlays
-src/ui/          menus, panels, timeline, settings, AI panel, hotkeys, VG workspace (vg.ts)
+src/ui/          menus, panels, timeline, settings, AI panel, hotkeys, VG workspace (vg.ts), Generate dialog + library (generate.ts, generate-post.ts)
+src/gen/         reference-sheet splitter, image crop helpers, dialog → JobRequest builder
+docs/            prompt-file JSON Schema and examples
+tools/local-gen/ TRELLIS adapter server (MIT) for local generation
 src/vg/build/    VG builder: mesh prep, cluster DAG, BVH + page packing (finalize), chunked build
 src/vg/io/       VG loaders: PLY, OBJ, glTF/GLB (own parsers), FBX/STL (three.js)
 src/vg/runtime/  WebGPU renderer, WGSL shaders, page streamer, WebGL fallback
@@ -302,7 +422,8 @@ tests/           unit tests;  scripts/ smoke test, screenshots, build helpers
 
 ## Known limitations (editor)
 
-- The Meshy client is tested against mocked HTTP (unit tests plus the end-to-end smoke test). It hasn't been run against the live Meshy API with a real key yet.
+- The Meshy, Tripo, Rodin and local clients are tested against mock HTTP servers (unit tests plus the end-to-end smoke tests). None has been run against the live paid APIs with a real key yet, so field names follow the providers' docs as of 8 Dec 2026.
+- Generate: sheet splitting needs visible gutters between panels; views that touch or overlap come out as one box (adjust by hand). Cost estimates are from published price lists, not a live quote. The humanoid-fit post-step guesses markers automatically; check them on unusual body shapes (Rig tab → Add humanoid rig to redo). Rodin's Gen-2.5 tiers above Low/Extreme-Low need a Business plan. The local TRELLIS adapter has been run in `--mock` mode only (no GPU on the build machine).
 - Windows behaviour has been checked by building the installer, not by running it on real Windows hardware. Development and testing ran on Linux under Xvfb with software WebGL.
 - Auto-weights approximate Blender's bone heat. Expect touch-ups around shoulders, hips and loose clothing.
 - Presets need Mixamo bone names (the template, or Mixamo/Meshy rigs). Custom skeletons animate only with keyframes.
