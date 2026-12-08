@@ -232,7 +232,7 @@ The headless WebGPU harness (`scripts/vg-harness`, scenarios in `scripts/vg-scen
 
 ### Virtual geometry limitations
 
-- **Real GPU performance on Windows is unverified.** All GPU numbers come from SwiftShader on Linux.
+- **Real GPU performance on Windows is unverified.** All GPU numbers come from SwiftShader on Linux. The Windows build of the builder *has* been run: `RigForge.exe --build-vg` from the packaged 0.2.0 app under Wine produced an `.rfvg` identical to the Linux build, apart from the 2-byte build-time field in the metadata. That includes the worker thread loading from `app.asar.unpacked`.
 - **No UVs or texture sampling.** Colour is per-vertex (sRGB rgba8). Textures are baked into vertex colours at build time, and only in-app or through `RigForge.exe --build-vg`. Fine textures on low-poly meshes lose detail.
 - Normals are recomputed smooth, so hard edges and split normals are lost.
 - No backface culling (meshes are drawn double-sided), and no materials beyond vertex colour plus simple lighting.
