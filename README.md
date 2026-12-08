@@ -95,6 +95,10 @@ New in 0.3.0. The header has three toggles: **⊕ Global / ⟲ Local**, **⇋ X-
   - With **◎ Snap in mesh** on (Shift+Tab, which also works mid-drag), dragged joints are centred in the mesh along the view direction. RigForge casts a ray through the joint, finds where it enters and leaves the mesh, and places the joint at the midpoint.
   - **Centre joints in mesh** (Alt+C) centres the selected joints, or all joints if none are selected, in the mesh cross-section perpendicular to each bone. A parent's tail and its child's head stay together.
 
+Tests:
+- `tests/skeleton-tools.test.ts` (24): mirror name pairs, mirror transforms, ray/volume centring, weight merging, and editor-level checks. The editor checks cover the armature move carrying the skin, rest edits while bound leaving the mesh in place, undo, Centre joints, the X-mirror selection and Re-weight affected bones.
+- `npm run smoke:skeleton` (14 checks, real mouse and keys): drags the gizmo X arrow on the armature, uses Local orientation with G X, makes an X-mirror wrist edit, toggles snapping mid-drag, runs Alt+C, runs Re-weight from the Rig menu, rotates a pose with the gizmo ring under X-mirror, undoes it, and scales the whole skeleton in Edit mode with the gizmo. Screenshots go to `screenshots/skeleton/`.
+
 ## Adding API keys
 
 Open **Settings** (⚙ top-right, or Ctrl+,). Under **API keys**, paste your Meshy (`msy_…`), Tripo (`tsk_…`) or Rodin key and click **Save**, then **Test connection**. The Local GPU provider has no key, just a URL.
