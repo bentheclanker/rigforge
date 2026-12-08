@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/bentheclanker/rigforge/main/docs/rigforge-prompt.schema.json",
+  "title": "RigForge prompt file (v1)",
+  "description": "Describes a 3D generation for RigForge's 'Generate from prompt / reference sheet' import. Unknown keys are ignored with a warning. Relative image paths resolve against the prompt file's folder.",
+  "type": "object",
+  "required": ["rigforgePrompt"],
+  "properties": {
+    "$schema": { "type": "string" },
+    "rigforgePrompt": { "const": 1, "description": "Schema version. Always 1." },
+    "name": { "type": "string", "maxLength": 120, "description": "Display name in the library." },
+    "prompt": { "type": "string", "maxLength": 2000, "description": "What to generate. With no images this is text-to-3D; with images it is passed as a hint where the provider supports it (Rodin, Meshy text only)." },
+    "negativePrompt": { "type": "string", "maxLength": 1000, "description": "What to avoid. Native on Tripo (255 chars) and the TRELLIS adapter; appended as 'Avoid: …' for Meshy text-to-3D; ignored by Rodin." },
+    "provider": { "enum": ["meshy", "tripo", "rodin", "local"], "description": "Generator. 'local' is your own TRELLIS / Hunyuan3D-2 server." },
+    "model": { "type": "string", "description": "Provider model: Meshy 'latest' | 'meshy-7.5' | 'meshy-6' ...; Tripo 'v3.1-20260211' | 'v3.0-20250812'; Rodin tier 'Gen-2.5-Low' ... 'Gen-2.5-Extreme-High'." },
+    "pose": { "enum": ["A", "T", "none"], "description": "Target pose. Accepts a, a-pose, t, t-pose (case-insensitive). Meshy and Rodin support it; Tripo and local models ignore it." },
+    "polycount": { "type": "integer", "minimum": 0, "maximum": 2000000, "description": "Target face count. 0 = provider default." },
+    "texture": { "type": "boolean", "default": true },
+    "seed": { "type": "integer", "minimum": 0 },
+    "sheet": { "type": "string", "description": "Path to a multi-view reference sheet; RigForge auto-splits it into views." },
+    "views": {
+      "type": "array", "maxItems": 8,
+      "items": {
+        "type": "object", "required": ["image"],
+        "properties": {
+          "image": { "type": "string", "description": "Path to an image (PNG/JPG/WebP)." },
+          "label": { "enum": ["front", "back", "left", "right", "three-quarter", "top", "other"] },
+          "crop": {
+            "type": "object", "required": ["x", "y", "w", "h"], "description": "Pixel crop box inside the image.",
+            "properties": { "x": { "type": "number", "minimum": 0 }, "y": { "type": "number", "minimum": 0 }, "w": { "type": "number", "exclusiveMinimum": 0 }, "h": { "type": "number", "exclusiveMinimum": 0 } }
+          }
+        }
+      }
+    },
+    "preset": { "type": "string", "description": "Post-step preset: character | character-meshy | prop | scan-vg | raw." },
+    "postSteps": {
+      "type": "object", "description": "Explicit post-generation steps (override the preset). All off = import as is.",
+      "properties": {
+        "cleanup": { "type": "boolean" },
+        "rig": { "enum": ["none", "humanoid", "meshy", true, false], "description": "humanoid = RigForge humanoid fit (offline), meshy = Meshy auto-rig (5 credits). true = humanoid." },
+        "virtualGeometry": { "type": "boolean", "description": "Build a .rfvg virtual-geometry file." }
+      },
+      "additionalProperties": false
+    },
+    "providerOptions": { "type": "object", "additionalProperties": { "type": ["string", "number", "boolean"] }, "description": "Raw provider options, e.g. {\"tier\": \"Gen-2.5-Medium\"} (Rodin) or {\"geometry_quality\": \"detailed\"} (Tripo)." },
+    "tags": { "type": "array", "items": { "type": "string" } }
+  }
+}

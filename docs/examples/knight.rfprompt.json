@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/bentheclanker/rigforge/main/docs/rigforge-prompt.schema.json",
+  "rigforgePrompt": 1,
+  "name": "Stylised knight",
+  "prompt": "stylised knight in worn plate armour, full body, hands open, game character",
+  "negativePrompt": "pedestal, base, weapon fused to hand, extra limbs",
+  "provider": "meshy",
+  "model": "latest",
+  "pose": "A",
+  "polycount": 30000,
+  "texture": true,
+  "sheet": "knight-sheet.png",
+  "preset": "character",
+  "postSteps": { "cleanup": true, "rig": "humanoid", "virtualGeometry": false },
+  "tags": ["character", "armour"]
+}
